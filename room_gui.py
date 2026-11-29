@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import shlex
 import signal
 import subprocess
@@ -12,15 +13,17 @@ import rclpy
 from geometry_msgs.msg import PoseStamped
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QPainter, QPen
-from PyQt5.QtWidgets import QApplication, QGridLayout, QLabel, QPushButton, QWidget
+from PyQt5.QtWidgets import QApplication, QCheckBox, QGridLayout, QLabel, QPushButton, QWidget
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from nav_utils import (add_yaw_offset_arguments, init_ros, normalize, resolve_yaw_offset,
                        yaw_from_quaternion)
 from session import check_points
 
-SCALE = 170   # [px/m]
+ZOOM = 2     # window size, text and buttons
+SCALE = 85   # [px/m] at ZOOM 1
 MARGIN = 40  # [px]
+PRECISE, ROUGH = 0.005, 0.02  # [m] position tolerance, precise on/off
 
 
 class RoomView(QWidget):
@@ -100,12 +103,15 @@ class RoomGui(QWidget):
         self.coordinates = QLabel()
         self.origin = QPushButton('Return to origin', clicked=lambda: self.go_to(0.0, 0.0))
         self.stop_button = QPushButton('Stop', clicked=self.stop)
+        self.precise = QCheckBox(f'Precise: {PRECISE * 1000:.0f} mm (off: {ROUGH * 1000:.0f} mm)',
+                                 checked=True)
         layout = QGridLayout(self)
         layout.addWidget(self.view, 0, 0, 1, 2)
         layout.addWidget(self.status, 1, 0, 1, 2)
         layout.addWidget(self.coordinates, 2, 0, 1, 2)
-        layout.addWidget(self.origin, 3, 0)
-        layout.addWidget(self.stop_button, 3, 1)
+        layout.addWidget(self.precise, 3, 0, 1, 2)
+        layout.addWidget(self.origin, 4, 0)
+        layout.addWidget(self.stop_button, 4, 1)
         self.setWindowTitle('room')
         self.say('click to send the robot')
         self.refresh()
@@ -124,7 +130,8 @@ class RoomGui(QWidget):
         else:
             self.target = (x, y)
             self.log = tempfile.TemporaryFile('w+')
-            self.proc = self.start_goto(x, y, self.log)
+            tol = PRECISE if self.precise.isChecked() else ROUGH
+            self.proc = self.start_goto(x, y, tol, self.log)
             self.say(f'moving to ({x:+.2f}, {y:+.2f})', 'blue')
 
     def stop(self):
@@ -158,12 +165,13 @@ class RoomGui(QWidget):
         event.accept()
 
 
-def goto_command(args, x, y):
+def goto_command(args, x, y, tol):
     # runs vicon_goto.py on the robot with its room.json and yaw calibration
     goto = ['flock', '-n', '--verbose', '/tmp/vicon_goto.lock', 'python3', 'vicon_goto.py',
+            '--wait', '0', '--position-tol', str(tol),
             '--room', 'room.json', '--vicon-topic', args.vicon_topic,
             '--point', f'{x:.3f}', f'{y:.3f}', *shlex.split(args.goto_args)]
-    remote = f'cd aurora3-nav && exec {shlex.join(goto)}'
+    remote = f'cd aurora3-nav && exec env RCUTILS_COLORIZED_OUTPUT=0 {shlex.join(goto)}'
     return ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', args.robot,
             'bash', '-ic', shlex.quote(remote)]
 
@@ -186,10 +194,11 @@ def main():
     init_ros()
     node = Node('room_gui')
     offset = math.radians(resolve_yaw_offset(node, args, args.vicon_yaw_offset_deg))
+    os.environ.setdefault('QT_SCALE_FACTOR', str(ZOOM))
     app = QApplication(sys.argv[:1])
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # ctrl-c closes
-    gui = RoomGui(room, args.robot_size, lambda x, y, log: subprocess.Popen(
-        goto_command(args, x, y), stdin=subprocess.DEVNULL, stdout=log,
+    gui = RoomGui(room, args.robot_size, lambda x, y, tol, log: subprocess.Popen(
+        goto_command(args, x, y, tol), stdin=subprocess.DEVNULL, stdout=log,
         stderr=subprocess.STDOUT))
 
     def on_vicon(msg):

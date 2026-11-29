@@ -23,6 +23,7 @@ def add_motion_arguments(p):
     p.add_argument('--corr-filter-tau', type=float, default=0.08)
     p.add_argument('--corr-max-d-error', type=float, default=1.0)
     p.add_argument('--position-tol', type=float, default=0.005)
+    p.add_argument('--min-speed', type=float, nargs=2, default=(0.0, 0.0))
     p.add_argument('--angle-tol', type=float, default=0.0087)
     p.add_argument('--homing-timeout', type=float, default=3.0)
     p.add_argument('--max-tracking-error', type=float, default=0.3)

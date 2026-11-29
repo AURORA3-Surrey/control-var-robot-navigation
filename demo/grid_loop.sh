@@ -70,7 +70,7 @@ while true; do
     echo " GRID LOOP - run #${run_count}   (ctrl-C quits | if bad bad: emergencystop.py)"
     echo "=================================================================="
     # DEMO taped rectangle: 3 rows x 3 cols, 1.5 m along heading x 0.4 m to the right
-    python3 -m demo.grid --grid-size 3 --grid-cols 3 --cell-size-x 1.5 --cell-size-y 0.4 --max-speed 0.15 --turn-speed 0.2 "$@" &
+    python3 -m demo.grid --grid-size 3 --grid-cols 3 --cell-size-x 1.5 --cell-size-y 0.4 --max-speed 0.15 --turn-speed 0.2 --min-speed 0.01 0.07 "$@" &
     NODE_PID=$!
     wait "$NODE_PID"
     status=$?

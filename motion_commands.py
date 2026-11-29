@@ -24,6 +24,11 @@ def position_factor(tau):
     return 35 * tau**4 - 84 * tau**5 + 70 * tau**6 - 20 * tau**7
 
 
+def push(v, error, min_speed, tol):
+    # wheels stall below min_speed
+    return math.copysign(min_speed, error) if abs(error) > tol / 2 and abs(v) < min_speed else v
+
+
 def velocity_factor(tau):
     tau = clamp(tau, 0.0, 1.0)
     return 140 * tau**3 - 420 * tau**4 + 420 * tau**5 - 140 * tau**6
@@ -213,10 +218,16 @@ class MoveTo(Command):
         vy_world = (dy / T) * vf + vy_corr
         vx_body, vy_body = world_to_body(vx_world, vy_world, yaw)
         heading_fix = heading_hold(node, normalize(start_yaw - yaw))
+        verified = node.verified_pose()
+        if homing and verified is not None:  # vicon error odometry runs while wheels slip
+            ex, ey = world_to_body(self.target_x - verified[0], self.target_y - verified[1],
+                                   verified[2])
+            fwd, side = (min(v, a.max_speed) for v in a.min_speed)
+            vx_body = push(vx_body, ex, fwd, a.position_tol)
+            vy_body = push(vy_body, ey, side, a.position_tol)
 
         node.send(vx=vx_body, vy=vy_body, wz=heading_fix)
 
-        verified = node.verified_pose()  # arrival needs a fresh vicon sample in tolerance
         if (homing and verified is not None and abs(node.speed) < 0.02
                 and math.hypot(self.target_x - verified[0], self.target_y - verified[1])
                 <= a.position_tol):

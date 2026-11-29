@@ -15,6 +15,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]`) after checking them against `room.json`.<br>
   Needs a yaw calibration from the same day.
 - `room.json` has room limits in Vicon coordinates and the speeds for sessions.<br>
+  `min_speed` (forward, sideways) is the least speed near a point, below it the wheels stall on the carpet.<br>
   A keep-out box is `[x0, y0, x1, y1]`, two opposite corners in metres. To measure one, push the robot against the
   obstacle, use `ros2 topic echo --once --field pose.position /vicon/Dingo/Dingo` and add 0.259 m (side) 0.343 m (front).
 - `check_session.py` checks a session file (csv of points, `label,x,y,yaw_deg,wait_s`) against `room.json`.
