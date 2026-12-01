@@ -29,7 +29,9 @@ def build_goto_plan(args, home):
         with open(args.room) as f:
             room = json.load(f)
         problems = check_points(home[:2], args.points, room, room.get('clearance', 0.5))
-        args.min_speed = room.get('min_speed', args.min_speed)
+        args.min_speed = args.min_speed or room.get('min_speed')
+        args.max_speed = min(args.max_speed, room.get('max_speed', args.max_speed))
+        args.turn_speed = min(args.turn_speed, room.get('turn_speed', args.turn_speed))
         if problems:
             sys.exit('\n  ' + '\n  '.join(problems))
     plan = [Wait(0.3)]

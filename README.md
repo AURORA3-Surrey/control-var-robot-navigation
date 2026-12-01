@@ -34,7 +34,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@10.78.115.148`), with the robot's
   `room.json` and yaw calibration. Copy `vicon_yaw_offset.json` from the robot for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
-- `emergencystop.py` sends zero velocity and turns the motors off.
+- `emergencystop.py` sends zero velocity, cannot stop a running script.
 - `vicon/connection_check.py` checks the Vicon connection.
 - `config` ssh config entry for the robot (`ssh dingo`).
 
@@ -64,4 +64,4 @@ vicon_yaw_calibration.py ─────────────┴─► nav_ut
 `demo/grid.py` contains the grid planner (`build_grid_plan`).
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method
-and queue it in the plan builder (`build_grid_plan()`, `build_goto_plan()`, `build_session_plan()`).
+and queue it in a plan builder (`build_grid_plan()`, `build_goto_plan()`, `build_session_plan()`).

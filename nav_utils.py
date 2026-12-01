@@ -145,6 +145,7 @@ def init_ros():
 
 
 def raise_keyboard_interrupt(signum, frame):
+    ignore_stop_signals()
     raise KeyboardInterrupt
 
 

@@ -1,6 +1,7 @@
 # top-down room view, click to send the robot to a specific point (runs vicon_goto.py)
 
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -29,7 +30,7 @@ PRECISE, ROUGH = 0.005, 0.02  # [m] position tolerance, precise on/off
 
 
 class RoomView(QWidget):
-    # draws room, keep-out boxes, target and robot
+    # draws room, keep-out boxes, trail, path, targets, robot and its ghost
     def __init__(self, gui):
         super().__init__()
         self.gui = gui
@@ -51,6 +52,8 @@ class RoomView(QWidget):
         self.gui.cursor = self.to_room(event)
 
     def mousePressEvent(self, event):  # click: go there, shift-click: add to the path
+        if event.button() != Qt.LeftButton:
+            return
         if event.modifiers() & Qt.ShiftModifier:
             self.gui.path.append(self.to_room(event))
         else:
@@ -191,7 +194,7 @@ class RoomGui(QWidget):
                 miss = math.dist(self.targets[-1], self.pose[:2]) * 1000
                 self.say(f'arrived, {miss:.1f} mm from the target', 'green')
             elif self.stopped:
-                self.say('stopped', 'red')
+                self.say('stop sent', 'red')
             else:
                 self.say(f'not arrived: {why.split("]: ")[-1][:90]}', 'red')
             again = self.looping and self.loop.isChecked() and self.proc.returncode == 0
@@ -250,9 +253,15 @@ def main():
     os.environ.setdefault('QT_SCALE_FACTOR', str(ZOOM))
     app = QApplication(sys.argv[:1])
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # ctrl-c closes
+
+    prctl = ctypes.CDLL(None).prctl
+
+    def die_with_gui():
+        prctl(1, signal.SIGTERM)
+
     gui = RoomGui(room, args.robot_size, lambda points, tol, log: subprocess.Popen(
         goto_command(args, points, tol), stdin=subprocess.DEVNULL, stdout=log,
-        stderr=subprocess.STDOUT))
+        stderr=subprocess.STDOUT, preexec_fn=die_with_gui))
 
     def on_vicon(msg):
         q = msg.pose.orientation

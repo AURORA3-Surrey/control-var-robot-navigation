@@ -38,8 +38,9 @@ class YawCalibNode(TimedNode):
         # negated so NaN is rejected too
         if not (abs(math.hypot(q.x, q.y, q.z, q.w) - 1.0) < 0.01 and math.isfinite(p.x + p.y)):
             return
-        self.pose = (p.x, p.y, yaw_from_quaternion(q))
-        self.pose_time = time.time()
+        pose = (p.x, p.y, yaw_from_quaternion(q))
+        if pose != self.pose:
+            self.pose, self.pose_time = pose, time.time()
 
     def send(self, vx=0.0, wz=0.0):
         self.sender.send(vx, None, wz)

@@ -3,9 +3,11 @@
 # requires yaw calibration (vicon_yaw_calibration.py) unless bypassed
 
 import argparse
+import json
 import sys
 from motion_commands import MoveTo, Turn, Wait
 from motion_node import add_motion_arguments, run_motion
+from session import check_points
 
 
 def add_grid_arguments(p):
@@ -17,6 +19,7 @@ def add_grid_arguments(p):
     p.add_argument('--cell-size-x', type=float, default=None)
     p.add_argument('--cell-size-y', type=float, default=None)
     p.add_argument('--no-return-home', action='store_true')
+    p.add_argument('--room')
 
 
 def grid_dimensions(args):
@@ -40,6 +43,13 @@ def build_grid_plan(args, home):
         col_order = range(cols) if row % 2 == 0 else reversed(range(cols))
         for col in col_order:
             waypoints.append((hx + col * csx, wy))
+    if args.room:
+        with open(args.room) as f:
+            room = json.load(f)
+        legs = waypoints + ([] if args.no_return_home else [home[:2]])
+        problems = check_points(home[:2], legs, room, room.get('clearance', 0.5))
+        if problems:
+            sys.exit('\n  ' + '\n  '.join(problems))
     for wx, wy in waypoints[1:]:
         plan.append(MoveTo(wx, wy))
 

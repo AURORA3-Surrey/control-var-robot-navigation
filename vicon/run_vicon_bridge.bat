@@ -25,4 +25,4 @@ echo Vicon receiver stopped
 echo ==========================================
 echo.
 
-pause
+pause

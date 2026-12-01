@@ -222,7 +222,7 @@ class MoveTo(Command):
         if homing and verified is not None:  # vicon error odometry runs while wheels slip
             ex, ey = world_to_body(self.target_x - verified[0], self.target_y - verified[1],
                                    verified[2])
-            fwd, side = (min(v, a.max_speed) for v in a.min_speed)
+            fwd, side = (min(v, a.max_speed) for v in a.min_speed or (0.0, 0.0))
             vx_body = push(vx_body, ex, fwd, a.position_tol)
             vy_body = push(vy_body, ey, side, a.position_tol)
 

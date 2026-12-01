@@ -8,8 +8,8 @@ import matplotlib.pyplot as plt
 
 p = argparse.ArgumentParser()
 p.add_argument('results')
-p.add_argument('prefix', nargs='?', default='')
-p.add_argument('tol', nargs='?', type=float, default=5.0)
+p.add_argument('prefix', nargs='?', default='', help='only labels starting with this')
+p.add_argument('tol', nargs='?', type=float, default=5.0, help='[mm] circle drawn')
 args = p.parse_args()
 
 with open(args.results) as f:
