@@ -88,30 +88,6 @@ def resolve_yaw_offset(node, args, cli_offset_deg):
     return offset
 
 
-class VelocityFilter:
-    # lowpass filtered speed and yaw rate from finite differences of (x, y, yaw, stamp)
-
-    def __init__(self, tau):
-        self.tau = tau
-        self.prev = None
-        self.v = 0.0
-        self.wz = 0.0
-
-    def update(self, x, y, yaw, stamp):
-        prev = self.prev
-        if prev is not None and 0.0 < stamp - prev[3] < 0.2:
-            dt = stamp - prev[3]
-            v_raw = math.hypot(x - prev[0], y - prev[1]) / dt
-            w_raw = normalize(yaw - prev[2]) / dt
-            alpha = dt / (self.tau + dt)
-            self.v = alpha * v_raw + (1.0 - alpha) * self.v
-            self.wz = alpha * w_raw + (1.0 - alpha) * self.wz
-        else:
-            self.v = 0.0
-            self.wz = 0.0
-        self.prev = (x, y, yaw, stamp)
-
-
 class PoseFusion:
 
     def __init__(self, tau, max_jump, max_yaw_jump):

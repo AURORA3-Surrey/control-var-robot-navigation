@@ -9,8 +9,6 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - `demo/grid.py` runs on a grid using the Vicon pose. It won't start without a yaw calibration from the same day.<br>
   `--help` lists the flags to skip that.
 - `odom_check.py` compares odometry with Vicon while you move the robot by hand
-- `vicon_to_odom.py` republishes the Vicon pose as `nav_msgs/Odometry`. 
-  It also needs a yaw calibration from the same day.
 - `demo/grid_loop.sh` loops `demo/grid.py` for demos.
 - `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]`) after checking them against `room.json`.<br>
   Needs a yaw calibration from the same day.
@@ -46,7 +44,6 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 ```
 demo/grid.py ──► motion_node.py ──┬─► motion_commands.py   Wait, Turn, MoveTo,
                                   │                        PD TrackingCorrection
-vicon_to_odom.py ─────────────────┤
 vicon_yaw_calibration.py ─────────┴─► nav_utils.py        angle maths, yaw-offset file,
                                                           PoseFusion, TwistSender (accel limit),
                                                           shutdown helpers
@@ -58,7 +55,3 @@ vicon_yaw_calibration.py ─────────┴─► nav_utils.py      
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method
 and queue it in the plan builder (`build_grid_plan()` in `demo/grid.py`).
-
-## Robot-side code
-
-Copy everything. `vicon_yaw_offset.json` is written next to the scripts by `vicon_yaw_calibration.py` and read from there by `demo/grid.py` and `vicon_to_odom.py`.
