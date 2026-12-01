@@ -151,7 +151,7 @@ class RoomGui(QWidget):
         self.status.setText(text)
         self.status.setStyleSheet(f'color: {colour}; font-weight: bold')
 
-    def go_to(self, points):
+    def go_to(self, points, lap=False):
         if self.proc:
             self.say('still moving, press Stop first', 'red')
         elif not self.pose:
@@ -164,7 +164,8 @@ class RoomGui(QWidget):
         else:
             self.targets, self.stopped = list(points), False
             self.looping = points is self.path  # loop only the drawn path
-            self.anchor = self.odom and (self.pose, self.odom)
+            if not (lap and self.anchor):  # ghost drifts lap after lap
+                self.anchor = self.odom and (self.pose, self.odom)
             self.log = tempfile.TemporaryFile('w+')
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc = self.start_goto(self.targets, tol, self.log)
@@ -200,7 +201,7 @@ class RoomGui(QWidget):
             again = self.looping and self.loop.isChecked() and self.proc.returncode == 0
             self.proc, self.targets = None, []
             if again and self.path:
-                self.go_to(self.path)
+                self.go_to(self.path, lap=True)
         text = ''
         if self.pose:
             self.trail.append(self.pose[:2])
