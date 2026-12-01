@@ -15,6 +15,7 @@ from motion_commands import TrackingCorrection
 
 VICON_FRESH = 0.2  # [s] vicon sample older than this does not confirm pose
 
+
 def add_motion_arguments(p):
     p.add_argument('--max-speed', type=float, default=0.1)
     p.add_argument('--turn-speed', type=float, default=0.25)

@@ -136,7 +136,7 @@ class ViconCheck(Node):
             return False
         print('\nresult: pass')
         return True
-    
+
 
 def main():
     p = argparse.ArgumentParser()

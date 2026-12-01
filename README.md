@@ -8,10 +8,15 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Run it once a day before using Vicon.
 - `demo/grid.py` runs on a grid using the Vicon pose. It won't start without a yaw calibration from the same day.<br>
   `--help` lists the flags to skip that.
-- `odom_check.py` compares odometry with Vicon while you move the robot by hand
+- `odom_check.py` compares odometry with Vicon while you move the robot by hand.
 - `demo/grid_loop.sh` loops `demo/grid.py` for demos.
-- `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]`) after checking them against `room.json`.<br>
-  Needs a yaw calibration from the same day.
+- `demo/precision_repeat.csv` comes to (0, 0) from 8 sides, `demo/precision_plot.py` plots where
+  the robot stopped (needs python3-matplotlib):<br>
+  `python3 run_session.py demo/precision_repeat.csv --room room.json --results repeat.csv`<br>
+  `python3 demo/precision_plot.py repeat.csv T 5` (labels starting with T, 5 mm circle).
+- Live plots: install `ros-jazzy-plotjuggler-ros`, then `ros2 run plotjuggler plotjuggler`.
+- `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]` or `--points-file`)<br>
+  after checking them against `room.json`. Needs a yaw calibration from the same day.
 - `room.json` has room limits in Vicon coordinates and the speeds for sessions.<br>
   `min_speed` (forward, sideways) is the least speed near a point, below it the wheels stall on the carpet.<br>
   A keep-out box is `[x0, y0, x1, y1]`, two opposite corners in metres. To measure one, push the robot against the
@@ -19,15 +24,19 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - `check_session.py` checks a session file (csv of points, `label,x,y,yaw_deg,wait_s`) against `room.json`.
   Format described at beginning of `session.py`.
 - `run_session.py` runs a session file and writes a results csv with the Vicon pose reached at each point.<br>
+  `--trigger enter` waits for Enter at each point.
 - `gatekeeper.py` lets people on the local network send sessions to the robot over HTTP.<br>
   Starts `run_session.py`, results and log in `aurora3_sessions`.
 - `aurora3_client.py` Python client for the gatekeeper. `examples/` has a session template.
 - `room_gui.py` top-down room view, click to send the robot to a specific point.<br>
+  Shift-click draws a path, Go path drives it, Loop repeats it until Stop.<br>
+  Odometry ghost draws where the wheel odometry puts the robot, Precise sets the arrival tolerance.<br>
   Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@10.78.115.148`), with the robot's
   `room.json` and yaw calibration. Copy `vicon_yaw_offset.json` from the robot for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
 - `emergencystop.py` sends zero velocity and turns the motors off.
 - `vicon/connection_check.py` checks the Vicon connection.
+- `config` ssh config entry for the robot (`ssh dingo`).
 
 ## Run preparations and conventions
 
@@ -42,11 +51,12 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 ## Structure
 
 ```
-demo/grid.py ──► motion_node.py ──┬─► motion_commands.py   Wait, Turn, MoveTo,
-                                  │                        PD TrackingCorrection
-vicon_yaw_calibration.py ─────────┴─► nav_utils.py        angle maths, yaw-offset file,
-                                                          PoseFusion, TwistSender (accel limit),
-                                                          shutdown helpers
+demo/grid.py ────┐
+vicon_goto.py ───┼─► motion_node.py ──┬─► motion_commands.py   Wait, Turn, MoveTo,
+run_session.py ──┘                    │                        PD TrackingCorrection
+vicon_yaw_calibration.py ─────────────┴─► nav_utils.py        angle maths, yaw-offset file,
+                                                              PoseFusion, TwistSender (accel limit),
+                                                              shutdown helpers
 ```
 
 `motion_node.py` holds `MotionNode` and `run_motion()`. The node follows the odometry (smooth pose and speed) and `PoseFusion` in
@@ -54,4 +64,4 @@ vicon_yaw_calibration.py ─────────┴─► nav_utils.py      
 `demo/grid.py` contains the grid planner (`build_grid_plan`).
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method
-and queue it in the plan builder (`build_grid_plan()` in `demo/grid.py`).
+and queue it in the plan builder (`build_grid_plan()`, `build_goto_plan()`, `build_session_plan()`).

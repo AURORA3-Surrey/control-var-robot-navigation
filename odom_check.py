@@ -73,7 +73,8 @@ def solve(a, b):
 
 def fit(pairs, with_offset):
     # least squares vicon = a * odom + b (+ c * exp(i yaw)) for pairs (odom, vicon, vicon yaw)
-    # a is scale and rotation of the odometry frame, b is shift, c is vicon origin in the robot frame
+    # a is scale and rotation of the odometry frame, b is shift,
+    # c is vicon origin in the robot frame
     rows = [[zo, 1.0 + 0j] + ([cmath.exp(1j * yaw)] if with_offset else [])
             for zo, _, yaw in pairs]
     n = len(rows[0])

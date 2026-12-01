@@ -9,10 +9,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections import deque
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Odometry
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QPainter, QPen
+from PyQt5.QtGui import QColor, QPainter, QPen, QPolygonF
 from PyQt5.QtWidgets import QApplication, QCheckBox, QGridLayout, QLabel, QPushButton, QWidget
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -48,8 +50,11 @@ class RoomView(QWidget):
     def mouseMoveEvent(self, event):
         self.gui.cursor = self.to_room(event)
 
-    def mousePressEvent(self, event):
-        self.gui.go_to(*self.to_room(event))
+    def mousePressEvent(self, event):  # click: go there, shift-click: add to the path
+        if event.modifiers() & Qt.ShiftModifier:
+            self.gui.path.append(self.to_room(event))
+        else:
+            self.gui.go_to([self.to_room(event)])
 
     def paintEvent(self, event):
         gui, p = self.gui, QPainter(self)
@@ -72,23 +77,34 @@ class RoomView(QWidget):
         for keep_out in gui.room.get('keep_out', []):
             p.drawRect(self.box(*keep_out))
         p.setBrush(Qt.NoBrush)
-        if gui.target:
-            t = self.to_screen(*gui.target)
-            p.setPen(QPen(QColor('#f1b53d'), 2, Qt.DotLine))
-            if gui.pose:
-                p.drawLine(self.to_screen(*gui.pose[:2]), t)
-            p.setPen(QPen(QColor('#f1b53d'), 2))
-            p.drawEllipse(t, 9, 9)
+        p.setPen(QPen(QColor('#9db5f5'), 2))  # where the robot went
+        p.drawPolyline(QPolygonF([self.to_screen(x, y) for x, y in gui.trail]))
+        p.setPen(QPen(Qt.darkGray, 1, Qt.DashLine))
+        path = [self.to_screen(x, y) for x, y in gui.path]
+        p.drawPolyline(QPolygonF(path))
+        for i, point in enumerate(path, 1):
+            p.drawText(point + QPointF(6, -6), str(i))
+            p.drawEllipse(point, 4, 4)
+        p.setPen(QPen(QColor('#f1b53d'), 2))
+        for point in gui.targets:
+            p.drawEllipse(self.to_screen(*point), 9, 9)
+        if gui.ghost.isChecked() and gui.anchor:
+            self.paint_robot(p, gui.odometry_pose(), QPen(QColor('#c8321e'), 2), Qt.NoBrush)
         if gui.pose:
-            x, y, yaw = gui.pose
-            length, width = (side * SCALE for side in gui.robot_size)
-            p.translate(self.to_screen(x, y))
-            p.rotate(-math.degrees(yaw))  # screen y points down
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor('#356ef0'))
-            p.drawRect(QRectF(-length / 2, -width / 2, length, width))
-            p.setBrush(QColor('#f1b53d'))
-            p.drawEllipse(QPointF(length / 4, 0), 5, 5)  # robot front
+            self.paint_robot(p, gui.pose, Qt.NoPen, QColor('#356ef0'))
+
+    def paint_robot(self, p, pose, pen, brush):
+        x, y, yaw = pose
+        length, width = (side * SCALE for side in self.gui.robot_size)
+        p.save()
+        p.translate(self.to_screen(x, y))
+        p.rotate(-math.degrees(yaw))  # screen y points down
+        p.setPen(pen)
+        p.setBrush(brush)
+        p.drawRect(QRectF(-length / 2, -width / 2, length, width))
+        p.setBrush(QColor('#f1b53d'))
+        p.drawEllipse(QPointF(length / 4, 0), 5, 5)  # robot front
+        p.restore()
 
 
 class RoomGui(QWidget):
@@ -97,11 +113,19 @@ class RoomGui(QWidget):
         super().__init__()
         self.room, self.robot_size, self.start_goto = room, robot_size, start_goto
         self.clearance = room.get('clearance', 0.5)
-        self.pose = self.target = self.cursor = self.proc = None  # pose (x, y, yaw)
+        self.pose = self.cursor = self.proc = None  # pose (x, y, yaw)
+        self.stopped = self.looping = False
+        self.odom = self.anchor = None  # odometry pose, (vicon, odometry) at the start
+        self.targets, self.path = [], []  # points being driven, path being drawn
+        self.trail = deque(maxlen=750)  # 30 s at 25 Hz
         self.view = RoomView(self)
         self.status = QLabel()
         self.coordinates = QLabel()
-        self.origin = QPushButton('Return to origin', clicked=lambda: self.go_to(0.0, 0.0))
+        self.origin = QPushButton('Return to origin', clicked=lambda: self.go_to([(0.0, 0.0)]))
+        self.go_path = QPushButton('Go path', clicked=lambda: self.go_to(self.path))
+        self.clear = QPushButton('Clear path', clicked=self.path.clear)
+        self.loop = QCheckBox('Loop the path')
+        self.ghost = QCheckBox('Odometry ghost')
         self.stop_button = QPushButton('Stop', clicked=self.stop)
         self.precise = QCheckBox(f'Precise: {PRECISE * 1000:.0f} mm (off: {ROUGH * 1000:.0f} mm)',
                                  checked=True)
@@ -109,34 +133,53 @@ class RoomGui(QWidget):
         layout.addWidget(self.view, 0, 0, 1, 2)
         layout.addWidget(self.status, 1, 0, 1, 2)
         layout.addWidget(self.coordinates, 2, 0, 1, 2)
-        layout.addWidget(self.precise, 3, 0, 1, 2)
+        layout.addWidget(self.precise, 3, 0)
+        layout.addWidget(self.loop, 3, 1)
         layout.addWidget(self.origin, 4, 0)
         layout.addWidget(self.stop_button, 4, 1)
+        layout.addWidget(self.go_path, 5, 0)
+        layout.addWidget(self.clear, 5, 1)
+        layout.addWidget(self.ghost, 6, 0)
         self.setWindowTitle('room')
-        self.say('click to send the robot')
+        self.say('click to send the robot, shift-click to draw a path')
         self.refresh()
 
     def say(self, text, colour='black'):
         self.status.setText(text)
         self.status.setStyleSheet(f'color: {colour}; font-weight: bold')
 
-    def go_to(self, x, y):
+    def go_to(self, points):
         if self.proc:
             self.say('still moving, press Stop first', 'red')
         elif not self.pose:
             self.say('no vicon pose yet', 'red')
-        elif problems := check_points(self.pose[:2], [(x, y, None)], self.room, self.clearance):
+        elif not points:
+            self.say('shift-click to draw a path first', 'red')
+        elif problems := check_points(self.pose[:2], [(x, y, None) for x, y in points],
+                                      self.room, self.clearance):
             self.say(f'refused: {problems[0]}', 'red')
         else:
-            self.target = (x, y)
+            self.targets, self.stopped = list(points), False
+            self.looping = points is self.path  # loop only the drawn path
+            self.anchor = self.odom and (self.pose, self.odom)
             self.log = tempfile.TemporaryFile('w+')
             tol = PRECISE if self.precise.isChecked() else ROUGH
-            self.proc = self.start_goto(x, y, tol, self.log)
-            self.say(f'moving to ({x:+.2f}, {y:+.2f})', 'blue')
+            self.proc = self.start_goto(self.targets, tol, self.log)
+            x, y = points[-1]
+            self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
+
+    def odometry_pose(self):
+        # where wheel odometry puts the robot
+        (vx, vy, vyaw), (ox, oy, oyaw) = self.anchor
+        x, y, yaw = self.odom
+        dx, dy, turn = x - ox, y - oy, vyaw - oyaw
+        c, s = math.cos(turn), math.sin(turn)
+        return vx + c * dx - s * dy, vy + s * dx + c * dy, yaw + turn
 
     def stop(self):
         if self.proc:
             self.proc.terminate()  # robot side gets SIGHUP and stops
+            self.stopped, self.looping = True, False
             self.say('stopping', 'blue')
 
     def refresh(self):
@@ -145,18 +188,26 @@ class RoomGui(QWidget):
             lines = self.log.read().splitlines() or ['']
             why = next((line for line in reversed(lines) if 'ERROR' in line), lines[-1])
             if self.proc.returncode == 0:
-                self.say('arrived', 'green')
+                miss = math.dist(self.targets[-1], self.pose[:2]) * 1000
+                self.say(f'arrived, {miss:.1f} mm from the target', 'green')
+            elif self.stopped:
+                self.say('stopped', 'red')
             else:
                 self.say(f'not arrived: {why.split("]: ")[-1][:90]}', 'red')
-            self.proc = self.target = None
+            again = self.looping and self.loop.isChecked() and self.proc.returncode == 0
+            self.proc, self.targets = None, []
+            if again and self.path:
+                self.go_to(self.path)
         text = ''
         if self.pose:
+            self.trail.append(self.pose[:2])
             x, y, yaw = self.pose
             text += f'robot ({x:+.2f}, {y:+.2f}) {math.degrees(yaw):+.0f} deg'
         if self.cursor:
             text += f'    cursor ({self.cursor[0]:+.2f}, {self.cursor[1]:+.2f})'
         self.coordinates.setText(text)
         self.origin.setEnabled(not self.proc)
+        self.go_path.setEnabled(not self.proc)
         self.stop_button.setEnabled(bool(self.proc))
         self.view.update()
 
@@ -165,12 +216,13 @@ class RoomGui(QWidget):
         event.accept()
 
 
-def goto_command(args, x, y, tol):
+def goto_command(args, points, tol):
     # runs vicon_goto.py on the robot with its room.json and yaw calibration
     goto = ['flock', '-n', '--verbose', '/tmp/vicon_goto.lock', 'python3', 'vicon_goto.py',
             '--wait', '0', '--position-tol', str(tol),
             '--room', 'room.json', '--vicon-topic', args.vicon_topic,
-            '--point', f'{x:.3f}', f'{y:.3f}', *shlex.split(args.goto_args)]
+            *[arg for x, y in points for arg in ('--point', f'{x:.3f}', f'{y:.3f}')],
+            *shlex.split(args.goto_args)]
     remote = f'cd aurora3-nav && exec env RCUTILS_COLORIZED_OUTPUT=0 {shlex.join(goto)}'
     return ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', args.robot,
             'bash', '-ic', shlex.quote(remote)]
@@ -180,6 +232,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--room', required=True)
     p.add_argument('--vicon-topic', default='/vicon/Dingo/Dingo')
+    p.add_argument('--odom-topic', default='/do150_0092/platform/odom')
     p.add_argument('--robot-size', type=float, nargs=2, default=(0.686, 0.517))
     p.add_argument('--goto-args', default='')
     p.add_argument('--robot', default='robot@10.78.115.148')
@@ -197,8 +250,8 @@ def main():
     os.environ.setdefault('QT_SCALE_FACTOR', str(ZOOM))
     app = QApplication(sys.argv[:1])
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # ctrl-c closes
-    gui = RoomGui(room, args.robot_size, lambda x, y, tol, log: subprocess.Popen(
-        goto_command(args, x, y, tol), stdin=subprocess.DEVNULL, stdout=log,
+    gui = RoomGui(room, args.robot_size, lambda points, tol, log: subprocess.Popen(
+        goto_command(args, points, tol), stdin=subprocess.DEVNULL, stdout=log,
         stderr=subprocess.STDOUT))
 
     def on_vicon(msg):
@@ -208,6 +261,12 @@ def main():
             gui.pose = (msg.pose.position.x, msg.pose.position.y, yaw)
 
     node.create_subscription(PoseStamped, args.vicon_topic, on_vicon, qos_profile_sensor_data)
+
+    def on_odom(msg):
+        pose = msg.pose.pose
+        gui.odom = (pose.position.x, pose.position.y, yaw_from_quaternion(pose.orientation))
+
+    node.create_subscription(Odometry, args.odom_topic, on_odom, qos_profile_sensor_data)
 
     def tick():
         rclpy.spin_once(node, timeout_sec=0)

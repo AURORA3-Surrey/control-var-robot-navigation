@@ -33,6 +33,7 @@ def clamp(v, low, high):
 DEFAULT_YAW_OFFSET_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), 'vicon_yaw_offset.json')
 
+
 def add_yaw_offset_arguments(parser, offset_flag):
     parser.add_argument(offset_flag, type=float, default=None)
     parser.add_argument('--yaw-offset-file', default=DEFAULT_YAW_OFFSET_FILE)
