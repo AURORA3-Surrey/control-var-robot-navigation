@@ -32,7 +32,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Shift-click draws a path, Go path drives it, Loop repeats it until Stop.<br>
   Odometry ghost draws where the wheel odometry puts the robot, Precise sets the arrival tolerance.<br>
   Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@10.78.115.148`), with the robot's
-  `room.json` and yaw calibration. Copy `vicon_yaw_offset.json` from the robot for the drawn heading.
+  `room.json` and yaw calibration. Takes the robot's `vicon_yaw_offset.json` at start for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
 - `emergencystop.py` sends zero velocity, cannot stop a running script.
 - `vicon/connection_check.py` checks the Vicon connection.

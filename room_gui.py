@@ -250,6 +250,9 @@ def main():
         room = json.load(f)
     init_ros()
     node = Node('room_gui')
+    # fetch calibration from robot
+    subprocess.run(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3',
+                    f'{args.robot}:aurora3-nav/vicon_yaw_offset.json', args.yaw_offset_file])
     offset = math.radians(resolve_yaw_offset(node, args, args.vicon_yaw_offset_deg))
     os.environ.setdefault('QT_SCALE_FACTOR', str(ZOOM))
     app = QApplication(sys.argv[:1])
