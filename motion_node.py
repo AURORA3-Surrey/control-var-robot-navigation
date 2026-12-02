@@ -9,8 +9,8 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-from nav_utils import (PoseFusion, TimedNode, TwistSender, add_yaw_offset_arguments, clamp,
-                       ignore_stop_signals, init_ros, normalize,
+from nav_utils import (COMMAND_GAP, PoseFusion, TimedNode, TwistSender, add_yaw_offset_arguments,
+                       clamp, ignore_stop_signals, init_ros, normalize,
                        require_fresh_yaw_offset, resolve_yaw_offset, send_zero_burst,
                        stop_on_signals, yaw_from_quaternion)
 from motion_commands import JERK_FACTOR, PEAK_FACTOR, TrackingCorrection, position_factor
@@ -127,6 +127,12 @@ class MotionNode(TimedNode):
         return self.fusion.vicon
 
     def send(self, vx=0.0, vy=0.0, wz=0.0, plan=(0.0, 0.0, 0.0)):
+        s = self.sender
+        if (s.last_send_time is not None and (s.last_vx, s.last_vy, s.last_wz) != (0, 0, 0)
+                and self.get_time_sec() - s.last_send_time > COMMAND_GAP):
+            s.reset()  # stalled while moving
+            self.abort('commands paused while moving')
+            return
         f = self.args.friction or {}
         limits = (self.args.max_accel, self.args.max_accel, self.args.max_ang_accel)
         for i, (v, axis, limit) in enumerate(zip(plan, 'xyz', limits)):
@@ -220,15 +226,20 @@ def friction_table(f):
 
 def soft_stop(sender, decel, jerk, ang_decel):
     # ramp the last command to zero within decel, jerk and ang_decel
+    clock, last = sender.node.get_time_sec, sender.last_send_time
+    if last is None or clock() - last > COMMAND_GAP:
+        return  # controller already stopped wheels
     vx, vy, wz = sender.last_vx, sender.last_vy, sender.last_wz
     v = math.hypot(vx, vy)
     duration = max(PEAK_FACTOR * v / decel, math.sqrt(JERK_FACTOR * v / jerk),
                    PEAK_FACTOR * abs(wz) / ang_decel)
-    start = time.time()
-    while (t := time.time() - start) < duration:
+    start = clock()
+    while (t := clock() - start) < duration and clock() - last <= COMMAND_GAP:
         k = 1.0 - position_factor(t / duration)
         sender.publish(k * vx, k * vy, k * wz)
+        last = clock()
         time.sleep(sender.period)
+    # a stall longer than COMMAND_GAP ends the ramp
 
 
 def run_motion(args, build_plan):

@@ -169,6 +169,9 @@ class TimedNode(Node):
         return self.get_clock().now().nanoseconds / 1e9
 
 
+COMMAND_GAP = 0.09  # [s] the controller stops the wheels
+
+
 class TwistSender:
     # publishes TwistStamped and limits how fast velocity can change
 
@@ -187,7 +190,7 @@ class TwistSender:
 
     def send(self, vx=0.0, vy=0.0, wz=0.0):
         now = self.node.get_time_sec()
-        dt = (now - self.last_send_time) if self.last_send_time else self.period
+        dt = min(now - self.last_send_time, self.period) if self.last_send_time else self.period
         self.last_send_time = now
         max_dv = self.max_accel * dt
         max_dw = self.max_ang_accel * dt

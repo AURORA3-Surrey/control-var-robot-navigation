@@ -35,7 +35,7 @@ class Gate:
         self.lock = threading.Lock()
         self.closed = False
         self.proc = None
-        self.client_paced = False
+        self.client_paced = self.stop_sent = False
         self.count = 0
         self.state = 'idle'  # idle, running, waiting, finished
         self.session = {}    # id, labels, at, results, exit, messages
@@ -81,6 +81,7 @@ class Gate:
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
                     errors='replace', start_new_session=True)
             self.client_paced = client_paced
+            self.stop_sent = False
             self.state = 'running'
             self.session = dict(id=sid, labels=[p.label for p in points], at=None, results=[],
                                 exit=None, messages=[])
@@ -140,7 +141,8 @@ class Gate:
     def stop(self, sid=None):
         with self.lock:
             stopped = self.proc is not None and sid in (None, self.session['id'])
-            if stopped:
+            if stopped and not self.stop_sent:
+                self.stop_sent = True
                 self.proc.send_signal(signal.SIGINT)
             return stopped
 

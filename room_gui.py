@@ -181,7 +181,7 @@ class RoomGui(QWidget):
         return vx + c * dx - s * dy, vy + s * dx + c * dy, yaw + turn
 
     def stop(self):
-        if self.proc:
+        if self.proc and not self.stopped:
             self.proc.terminate()  # robot side gets SIGHUP and stops
             self.stopped, self.looping = True, False
             self.say('stopping', 'blue')
