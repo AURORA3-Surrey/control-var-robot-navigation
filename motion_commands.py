@@ -7,6 +7,7 @@ from nav_utils import clamp, normalize
 import math
 
 PEAK_FACTOR = 35.0/16.0    # velocity_factor at peak (tau=0.5)
+JERK_FACTOR = 7.52         # largest slope of velocity_factor
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 

@@ -197,7 +197,9 @@ class TwistSender:
             self.last_vy = vy
         wz = clamp(wz, self.last_wz - max_dw, self.last_wz + max_dw)
         self.last_vx, self.last_wz = vx, wz
+        self.publish(vx, vy, wz)
 
+    def publish(self, vx, vy, wz):
         msg = TwistStamped()
         msg.header.stamp = self.node.get_clock().now().to_msg()
         msg.twist.linear.x = float(vx)

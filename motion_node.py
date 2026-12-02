@@ -2,6 +2,7 @@
 # initialize(), then start_control_loop(plan), control_tick() runs one command at a time
 
 import math
+import time
 from collections import deque
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
@@ -11,7 +12,7 @@ from nav_utils import (PoseFusion, TimedNode, TwistSender, add_yaw_offset_argume
                        ignore_stop_signals, init_ros, normalize,
                        require_fresh_yaw_offset, resolve_yaw_offset, send_zero_burst,
                        stop_on_signals, yaw_from_quaternion)
-from motion_commands import TrackingCorrection
+from motion_commands import JERK_FACTOR, PEAK_FACTOR, TrackingCorrection, position_factor
 
 VICON_FRESH = 0.2  # [s] vicon sample older than this does not confirm pose
 
@@ -25,6 +26,8 @@ def add_motion_arguments(p):
     p.add_argument('--corr-max-d-error', type=float, default=1.0)
     p.add_argument('--position-tol', type=float, default=0.005)
     p.add_argument('--min-speed', type=float, nargs=2)  # [m/s] fwd side, else room or 0 0
+    # [m/s2 m/s3 rad/s2] ramped stop for tall payloads, else room or instant
+    p.add_argument('--soft-stop', type=float, nargs=3)
     p.add_argument('--angle-tol', type=float, default=0.0087)
     p.add_argument('--homing-timeout', type=float, default=3.0)
     p.add_argument('--max-tracking-error', type=float, default=0.3)
@@ -188,6 +191,19 @@ class MotionNode(TimedNode):
             self.current_cmd = None
 
 
+def soft_stop(sender, decel, jerk, ang_decel):
+    # ramp the last command to zero within decel, jerk and ang_decel
+    vx, vy, wz = sender.last_vx, sender.last_vy, sender.last_wz
+    v = math.hypot(vx, vy)
+    duration = max(PEAK_FACTOR * v / decel, math.sqrt(JERK_FACTOR * v / jerk),
+                   PEAK_FACTOR * abs(wz) / ang_decel)
+    start = time.time()
+    while (t := time.time() - start) < duration:
+        k = 1.0 - position_factor(t / duration)
+        sender.publish(k * vx, k * vy, k * wz)
+        time.sleep(sender.period)
+
+
 def run_motion(args, build_plan):
     # check the yaw offset, create the node, run build_plan(args, home), finish with a zero burst
     # returns exit status, 0 plan finished, 1 aborted, 2 finished but points skipped
@@ -210,6 +226,12 @@ def run_motion(args, build_plan):
         raise
     finally:
         node.is_finished = True
+        if args.soft_stop:
+            stop_on_signals()  # second ctrl-c skips the ramp
+            try:
+                soft_stop(node.sender, *args.soft_stop)
+            except (KeyboardInterrupt, Exception) as exc:
+                node.get_logger().warning(f'soft stop cut short: {exc!r}')
         ignore_stop_signals()
         node.sender.reset()
         send_zero_burst(node, 10, 0.02)

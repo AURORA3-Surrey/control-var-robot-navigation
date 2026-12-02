@@ -1,7 +1,8 @@
 # csv header label,x,y,yaw_deg,wait_s, one row per point, x y in vicon coordinates [m]
 # (label, yaw_deg and wait_s can be blank)
 # room file: {"x": [min, max], "y": [min, max], "keep_out": [[x0, y0, x1, y1], ...],
-# "clearance": 0.5, "max_speed": 0.1, "turn_speed": 0.25, "min_speed": [fwd, side]}
+# "clearance": 0.5, "max_speed": 0.1, "turn_speed": 0.25, "min_speed": [fwd, side],
+# "soft_stop": [decel, jerk, ang_decel] (optional)}
 
 import csv
 import math
