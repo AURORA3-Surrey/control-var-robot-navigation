@@ -1,4 +1,4 @@
-# motion commands for the motion node, commands follow a minimum-jerk position profile
+# motion commands for the motion node, commands follow a jerk-limited (double-s) profile
 # step(node, now) is called once per control tick and returns True when done
 # node is the MotionNode which provides 'args', 'pose()', 'send()', 'correct()',
 # 'verified_pose()', 'abort()', 'skipped', 'speed', 'yaw_rate', 'home' and the 'plan' queue
@@ -6,8 +6,10 @@
 from nav_utils import clamp, normalize
 import math
 
-PEAK_FACTOR = 35.0/16.0    # velocity_factor at peak (tau=0.5)
-JERK_FACTOR = 7.52         # largest slope of velocity_factor
+PEAK_FACTOR = 35.0/16.0    # peak slope of position_factor, for soft stop
+JERK_FACTOR = 7.52         # largest slope of its velocity
+SMOOTH_TIME = 0.48         # [s] moving average of the trapezoid
+HEADROOM = 0.8             # profile accel share
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 
@@ -30,16 +32,48 @@ def push(v, error, min_speed, tol):
     return math.copysign(min_speed, error) if abs(error) > tol / 2 and abs(v) < min_speed else v
 
 
-def velocity_factor(tau):
-    tau = clamp(tau, 0.0, 1.0)
-    return 140 * tau**3 - 420 * tau**4 + 420 * tau**5 - 140 * tau**6
+class Profile:
+    # trapezoid velocity (peak speed, accel) smoothed by moving average
+    # position and velocity are fractions of the distance
 
+    def __init__(self, distance, speed, accel):
+        d = abs(distance)
+        self.duration = 0.0
+        if d <= 0 or speed <= 0 or accel <= 0:
+            return
+        self.a = accel
+        self.ramp = min(speed / accel, math.sqrt(d / accel))  # triangle if too short
+        self.peak = accel * self.ramp
+        self.end = d / self.peak + self.ramp                  # trapezoid length
+        self.d = d
+        self.duration = self.end + SMOOTH_TIME
 
-def duration_for_peak(distance, max_speed):
-    distance = abs(distance)
-    if distance <= 0 or max_speed <= 0:
-        return 0.0
-    return PEAK_FACTOR * distance / max_speed
+    def trap(self, t):
+        # trapezoid position
+        a, r, d, e = self.a, self.ramp, self.d, self.end
+        if t <= r:
+            return a * max(t, 0.0)**2 / 2
+        if t <= e - r:
+            return a * r * r / 2 + self.peak * (t - r)
+        return d - a * max(e - t, 0.0)**2 / 2
+
+    def trap_integral(self, t):
+        a, r, d, e = self.a, self.ramp, self.d, self.end
+        if t <= r:
+            return a * max(t, 0.0)**3 / 6
+        if t <= e - r:
+            return a * r**3 / 6 + a * r * r / 2 * (t - r) + self.peak * (t - r)**2 / 2
+        return d * (t - e / 2) + a * max(e - t, 0.0)**3 / 6
+
+    def position(self, t):
+        if self.duration <= 0 or t >= self.duration:
+            return 1.0
+        return (self.trap_integral(t) - self.trap_integral(t - SMOOTH_TIME)) / SMOOTH_TIME / self.d
+
+    def velocity(self, t):
+        if self.duration <= 0 or t >= self.duration:
+            return 0.0
+        return (self.trap(t) - self.trap(t - SMOOTH_TIME)) / SMOOTH_TIME / self.d
 
 
 def heading_hold(node, error):
@@ -145,16 +179,16 @@ class Turn(Command):
                 f"(start yaw {math.degrees(start_yaw):+.1f}) "
                 f"-> target yaw {math.degrees(normalize(self.target_yaw)):+.1f} deg")
 
-        T = duration_for_peak(angle, a.turn_speed)
+        profile = Profile(angle, a.turn_speed, HEADROOM * a.max_ang_accel)
+        T = profile.duration
         if T <= 0:
             return True
 
         homing = elapsed >= T
-        tau = min(elapsed / T, 1.0)
-        w_ff = 0.0 if homing else (angle / T) * velocity_factor(tau)
+        w_ff = angle * profile.velocity(elapsed)
 
         turned = normalize(yaw - start_yaw)
-        expected = angle * position_factor(tau)
+        expected = angle * profile.position(elapsed)
         error = normalize(expected - turned)
 
         w_correction = node.correct('turn', error, a.turn_speed, a.angle_tol)
@@ -196,14 +230,14 @@ class MoveTo(Command):
                 f"({self.target_x:+.3f}, {self.target_y:+.3f})")
         dx = self.target_x - start_x
         dy = self.target_y - start_y
-        T = duration_for_peak(math.hypot(dx, dy), a.max_speed)
+        profile = Profile(math.hypot(dx, dy), a.max_speed, HEADROOM * a.max_accel)
+        T = profile.duration
         if T <= 0:
             return True
 
         homing = elapsed >= T
-        tau = min(elapsed / T, 1.0)
-        vf = 0.0 if homing else velocity_factor(tau)
-        pf = position_factor(tau)
+        vf = profile.velocity(elapsed)
+        pf = profile.position(elapsed)
 
         expected_x, expected_y = start_x + dx * pf, start_y + dy * pf
         err_x, err_y = expected_x - x, expected_y - y
@@ -215,8 +249,8 @@ class MoveTo(Command):
         vx_corr = node.correct('move_x', err_x, a.max_speed, a.position_tol)
         vy_corr = node.correct('move_y', err_y, a.max_speed, a.position_tol)
 
-        vx_world = (dx / T) * vf + vx_corr
-        vy_world = (dy / T) * vf + vy_corr
+        vx_world = dx * vf + vx_corr
+        vy_world = dy * vf + vy_corr
         vx_body, vy_body = world_to_body(vx_world, vy_world, yaw)
         heading_fix = heading_hold(node, normalize(start_yaw - yaw))
         verified = node.verified_pose()

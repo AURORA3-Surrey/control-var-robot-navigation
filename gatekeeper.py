@@ -79,7 +79,7 @@ class Gate:
                      '--results', base + '_results.csv',
                      '--trigger', 'enter' if client_paced else 'wait'],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True,
-                    errors='replace')
+                    errors='replace', start_new_session=True)
             self.client_paced = client_paced
             self.state = 'running'
             self.session = dict(id=sid, labels=[p.label for p in points], at=None, results=[],
