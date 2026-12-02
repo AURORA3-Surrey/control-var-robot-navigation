@@ -129,6 +129,7 @@ def parse_args():
     args.clearance = args.room.get('clearance', 0.5)
     args.min_speed = args.min_speed or args.room.get('min_speed')
     args.soft_stop = args.soft_stop or args.room.get('soft_stop')
+    args.friction = args.friction or args.room.get('friction')
     args.points, problems = read_session(args.session)
     problems = problems or check_session(args.points, args.room)
     if problems:

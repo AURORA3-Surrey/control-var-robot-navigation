@@ -10,6 +10,7 @@ PEAK_FACTOR = 35.0/16.0    # peak slope of position_factor, for soft stop
 JERK_FACTOR = 7.52         # largest slope of its velocity
 SMOOTH_TIME = 0.48         # [s] moving average of the trapezoid
 HEADROOM = 0.8             # profile accel share
+LAG = 0.14                 # [s] wheel lag
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 
@@ -188,11 +189,11 @@ class Turn(Command):
         w_ff = angle * profile.velocity(elapsed)
 
         turned = normalize(yaw - start_yaw)
-        expected = angle * profile.position(elapsed)
+        expected = angle * profile.position(elapsed - LAG)
         error = normalize(expected - turned)
 
         w_correction = node.correct('turn', error, a.turn_speed, a.angle_tol)
-        node.send(wz=w_ff + w_correction)
+        node.send(wz=w_ff + w_correction, plan=(0.0, 0.0, w_ff))
 
         verified = node.verified_pose()  # arrival needs a fresh vicon sample in tolerance
         if (homing and verified is not None and abs(node.yaw_rate) < 0.05
@@ -237,7 +238,7 @@ class MoveTo(Command):
 
         homing = elapsed >= T
         vf = profile.velocity(elapsed)
-        pf = profile.position(elapsed)
+        pf = profile.position(elapsed - LAG)
 
         expected_x, expected_y = start_x + dx * pf, start_y + dy * pf
         err_x, err_y = expected_x - x, expected_y - y
@@ -261,7 +262,7 @@ class MoveTo(Command):
             vx_body = push(vx_body, ex, fwd, a.position_tol)
             vy_body = push(vy_body, ey, side, a.position_tol)
 
-        node.send(vx=vx_body, vy=vy_body, wz=heading_fix)
+        node.send(vx_body, vy_body, heading_fix, (*world_to_body(dx * vf, dy * vf, yaw), 0.0))
 
         if (homing and verified is not None and abs(node.speed) < 0.02
                 and math.hypot(self.target_x - verified[0], self.target_y - verified[1])
