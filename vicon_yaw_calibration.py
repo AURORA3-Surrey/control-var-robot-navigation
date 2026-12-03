@@ -7,7 +7,7 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
-from nav_utils import (COMMAND_GAP, DEFAULT_YAW_OFFSET_FILE, TimedNode, TwistSender, clamp,
+from nav_utils import (DEFAULT_YAW_OFFSET_FILE, TimedNode, TwistSender, clamp,
                        ignore_stop_signals, init_ros, normalize, send_zero_burst, stop_on_signals,
                        yaw_from_quaternion)
 
@@ -44,12 +44,8 @@ class YawCalibNode(TimedNode):
             self.pose, self.pose_time = pose, time.time()
 
     def send(self, vx=0.0, wz=0.0):
-        s = self.sender
-        if ((s.last_vx, s.last_wz) != (0, 0)
-                and self.get_time_sec() - s.last_send_time > COMMAND_GAP):
-            s.reset()  # stalled while moving
+        if not self.sender.send(vx, None, wz):
             raise Abort('commands paused while moving')
-        s.send(vx, None, wz)
 
     def tick(self):
         time.sleep(1.0 / RATE)

@@ -17,6 +17,7 @@ from motion_commands import JERK_FACTOR, PEAK_FACTOR, TrackingCorrection, positi
 
 VICON_FRESH = 0.2  # [s] vicon sample older than this does not confirm pose
 FRICTION_SLEW = 0.5  # friction compensation rise
+PLANAR_CAP = 0.24  # [m/s] x-y speed with friction compensation
 
 
 def add_motion_arguments(p):
@@ -127,12 +128,6 @@ class MotionNode(TimedNode):
         return self.fusion.vicon
 
     def send(self, vx=0.0, vy=0.0, wz=0.0, plan=(0.0, 0.0, 0.0)):
-        s = self.sender
-        if (s.last_send_time is not None and (s.last_vx, s.last_vy, s.last_wz) != (0, 0, 0)
-                and self.get_time_sec() - s.last_send_time > COMMAND_GAP):
-            s.reset()  # stalled while moving
-            self.abort('commands paused while moving')
-            return
         f = self.args.friction or {}
         limits = (self.args.max_accel, self.args.max_accel, self.args.max_ang_accel)
         for i, (v, axis, limit) in enumerate(zip(plan, 'xyz', limits)):
@@ -143,7 +138,9 @@ class MotionNode(TimedNode):
                 c = clamp((k - 1) * v + d * math.tanh(v / v_s), last - step, last + step)
             self.compensation[i] = c
         cx, cy, cz = self.compensation
-        self.sender.send(vx + cx, vy + cy, wz + cz)
+        self.sender.planar_cap = PLANAR_CAP if f else None
+        if not self.sender.send(vx + cx, vy + cy, wz + cz):
+            self.abort('commands paused while moving')
 
     def abort(self, reason):
         self.get_logger().error(f'{reason}, aborting')
@@ -234,10 +231,10 @@ def soft_stop(sender, decel, jerk, ang_decel):
     duration = max(PEAK_FACTOR * v / decel, math.sqrt(JERK_FACTOR * v / jerk),
                    PEAK_FACTOR * abs(wz) / ang_decel)
     start = clock()
-    while (t := clock() - start) < duration and clock() - last <= COMMAND_GAP:
+    while (t := (now := clock()) - start) < duration and now - last <= COMMAND_GAP:
         k = 1.0 - position_factor(t / duration)
+        last = now
         sender.publish(k * vx, k * vy, k * wz)
-        last = clock()
         time.sleep(sender.period)
     # a stall longer than COMMAND_GAP ends the ramp
 

@@ -21,7 +21,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   `min_speed` (forward, sideways) is the least speed near a point, below it the wheels stall on the carpet.<br>
   `soft_stop` (deceleration, jerk, angular deceleration) ramps every stop, without it stops are instant.<br>
   `friction` `{"x": [k, d, v_s], "y": [...], "z": [...]}` adds `(k - 1) v + d tanh(v / v_s)` to each body axis
-  while the plan moves (v is the plan speed), without it none.
+  while the plan moves (v is the plan speed), without it none. With it the x-y speed is capped at 0.24 m/s.
   A keep-out box is `[x0, y0, x1, y1]`, two opposite corners in metres. To measure one, push the robot against the
   obstacle, use `ros2 topic echo --once --field pose.position /vicon/Dingo/Dingo` and add 0.259 m (side) 0.343 m (front).
 - `check_session.py` checks a session file (csv of points, `label,x,y,yaw_deg,wait_s`) against `room.json`.

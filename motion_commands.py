@@ -244,7 +244,7 @@ class MoveTo(Command):
         err_x, err_y = expected_x - x, expected_y - y
 
         if math.hypot(err_x, err_y) > a.max_tracking_error:
-            node.abort('move_to is too far behind its path')
+            node.abort('move_to is too far off its path')
             return True
 
         vx_corr = node.correct('move_x', err_x, a.max_speed, a.position_tol)

@@ -183,6 +183,7 @@ class TwistSender:
         self.period = period
         self.last_vx = self.last_vy = self.last_wz = 0.0
         self.last_send_time = None
+        self.planar_cap = None  # [m/s] x-y speed limit applied after acceleration limit
 
     def reset(self):
         # used for stopping
@@ -190,6 +191,10 @@ class TwistSender:
 
     def send(self, vx=0.0, vy=0.0, wz=0.0):
         now = self.node.get_time_sec()
+        moving = (self.last_vx, self.last_vy, self.last_wz) != (0, 0, 0)
+        if moving and now - self.last_send_time > COMMAND_GAP:
+            self.reset()
+            return False
         dt = min(now - self.last_send_time, self.period) if self.last_send_time else self.period
         self.last_send_time = now
         max_dv = self.max_accel * dt
@@ -199,8 +204,12 @@ class TwistSender:
             vy = clamp(vy, self.last_vy - max_dv, self.last_vy + max_dv)
             self.last_vy = vy
         wz = clamp(wz, self.last_wz - max_dw, self.last_wz + max_dw)
+        if self.planar_cap and (n := math.hypot(vx, vy or 0.0)) > self.planar_cap:
+            vx, vy = vx * self.planar_cap / n, vy * self.planar_cap / n
+            self.last_vy = vy
         self.last_vx, self.last_wz = vx, wz
         self.publish(vx, vy, wz)
+        return True
 
     def publish(self, vx, vy, wz):
         msg = TwistStamped()

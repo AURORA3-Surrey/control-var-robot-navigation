@@ -250,8 +250,10 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        server.shutdown()
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
         gate.close()
+        server.shutdown()
 
 
 if __name__ == '__main__':
