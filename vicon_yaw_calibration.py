@@ -7,7 +7,7 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
-from nav_utils import (DEFAULT_YAW_OFFSET_FILE, TimedNode, TwistSender, clamp,
+from nav_utils import (DEFAULT_YAW_OFFSET_FILE, SETTLE, TimedNode, TwistSender, clamp,
                        ignore_stop_signals, init_ros, normalize, send_zero_burst, stop_on_signals,
                        yaw_from_quaternion)
 
@@ -90,6 +90,8 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.1)
         if node.pose is None:
             raise Abort(f'no vicon pose on {args.vicon_topic}')
+        while time.time() - t0 < SETTLE:  # silent while dds connects
+            node.tick()
         x0, y0, yaw0 = node.tick()
         time.sleep(0.5)
         xs, ys, _ = node.tick()

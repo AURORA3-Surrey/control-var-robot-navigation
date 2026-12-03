@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections import deque
 import rclpy
 from geometry_msgs.msg import PoseStamped
@@ -27,6 +28,7 @@ ZOOM = 2     # window size, text and buttons
 SCALE = 85   # [px/m] at ZOOM 1
 MARGIN = 40  # [px]
 PRECISE, ROUGH = 0.005, 0.02  # [m] position tolerance, precise on/off
+RESPAWN = 5.0  # [s] least time between starting waiting vicon_goto.py programs
 
 
 class RoomView(QWidget):
@@ -166,9 +168,8 @@ class RoomGui(QWidget):
             self.looping = points is self.path  # loop only the drawn path
             if not (lap and self.anchor):  # ghost drifts lap after lap
                 self.anchor = self.odom and (self.pose, self.odom)
-            self.log = tempfile.TemporaryFile('w+')
             tol = PRECISE if self.precise.isChecked() else ROUGH
-            self.proc = self.start_goto(self.targets, tol, self.log)
+            self.proc, self.log = self.start_goto(self.targets, tol)
             x, y = points[-1]
             self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
 
@@ -220,16 +221,59 @@ class RoomGui(QWidget):
         event.accept()
 
 
-def goto_command(args, points, tol):
-    # runs vicon_goto.py on the robot with its room.json and yaw calibration
-    goto = ['flock', '-n', '--verbose', '/tmp/vicon_goto.lock', 'python3', 'vicon_goto.py',
-            '--wait', '0', '--position-tol', str(tol),
+def goto_command(args):
+    # vicon_goto.py on the robot with its room.json and yaw calibration, waiting for points,
+    # it takes /tmp/vicon_goto.lock when the points come
+    goto = ['python3', 'vicon_goto.py',
+            '--wait', '0', '--wait-for-points',
             '--room', 'room.json', '--vicon-topic', args.vicon_topic,
-            *[arg for x, y in points for arg in ('--point', f'{x:.3f}', f'{y:.3f}')],
             *shlex.split(args.goto_args)]
     remote = f'cd aurora3-nav && exec env RCUTILS_COLORIZED_OUTPUT=0 {shlex.join(goto)}'
     return ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', args.robot,
             'bash', '-ic', shlex.quote(remote)]
+
+
+def die_with_gui():
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+
+
+class Launcher:
+    # keeps one vicon_goto.py started and waiting ready for next click
+
+    def __init__(self, args):
+        self.args, self.ready, self.since = args, None, -math.inf
+
+    def spawn(self):
+        self.since = time.monotonic()
+        log = tempfile.TemporaryFile('w+')
+        proc = subprocess.Popen(goto_command(self.args), stdin=subprocess.PIPE, stdout=log,
+                                stderr=subprocess.STDOUT, text=True, preexec_fn=die_with_gui)
+        return proc, log
+
+    def prepare(self):
+        # a new one if none waits, also after one died waiting
+        dead = self.ready is None or self.ready[0].poll() is not None
+        if dead and time.monotonic() - self.since > RESPAWN:
+            self.ready = self.spawn()
+
+    def __call__(self, points, tol):
+        line = json.dumps({'tol': tol, 'points': [list(p) for p in points]}) + '\n'
+        ready, self.ready = self.ready, None
+        if not ready or ready[0].poll() is not None:
+            ready = self.spawn()
+        for attempt in (ready, None):
+            proc, log = attempt or self.spawn()
+            try:
+                proc.stdin.write(line)
+                proc.stdin.flush()
+                return proc, log
+            except OSError:  # it ended just now
+                continue
+        raise OSError('cannot start vicon_goto.py')
+
+    def close(self):
+        if self.ready:
+            self.ready[0].terminate()
 
 
 def parse_args():
@@ -258,14 +302,8 @@ def main():
     app = QApplication(sys.argv[:1])
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # ctrl-c closes
 
-    prctl = ctypes.CDLL(None).prctl
-
-    def die_with_gui():
-        prctl(1, signal.SIGTERM)
-
-    gui = RoomGui(room, args.robot_size, lambda points, tol, log: subprocess.Popen(
-        goto_command(args, points, tol), stdin=subprocess.DEVNULL, stdout=log,
-        stderr=subprocess.STDOUT, preexec_fn=die_with_gui))
+    launcher = Launcher(args)
+    gui = RoomGui(room, args.robot_size, launcher)
 
     def on_vicon(msg):
         q = msg.pose.orientation
@@ -284,11 +322,13 @@ def main():
     def tick():
         rclpy.spin_once(node, timeout_sec=0)
         gui.refresh()
+        launcher.prepare()  # the next one waits silent
 
     timer = QTimer(timeout=tick)
     timer.start(40)
     gui.show()
     app.exec_()
+    launcher.close()
     node.destroy_node()
     rclpy.shutdown()
 

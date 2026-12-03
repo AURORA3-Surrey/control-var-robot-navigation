@@ -2,6 +2,7 @@
 # initialize(), then start_control_loop(plan), control_tick() runs one command at a time
 
 import math
+import select
 import sys
 import time
 from collections import deque
@@ -9,8 +10,8 @@ import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-from nav_utils import (COMMAND_GAP, PoseFusion, TimedNode, TwistSender, add_yaw_offset_arguments,
-                       clamp, ignore_stop_signals, init_ros, normalize,
+from nav_utils import (COMMAND_GAP, SETTLE, PoseFusion, TimedNode, TwistSender,
+                       add_yaw_offset_arguments, clamp, ignore_stop_signals, init_ros, normalize,
                        require_fresh_yaw_offset, resolve_yaw_offset, send_zero_burst,
                        stop_on_signals, yaw_from_quaternion)
 from motion_commands import JERK_FACTOR, PEAK_FACTOR, TrackingCorrection, position_factor
@@ -55,6 +56,7 @@ class MotionNode(TimedNode):
 
     def __init__(self, args):
         super().__init__('motion_node')
+        self.start_sec = self.get_time_sec()
         self.args = args
         self.yaw_offset_deg = resolve_yaw_offset(self, args, args.vicon_yaw_offset_deg)
         self.fusion = PoseFusion(args.fuse_tau, args.max_vicon_jump, args.max_vicon_yaw_jump)
@@ -161,9 +163,22 @@ class MotionNode(TimedNode):
         if self.fusion.anchor is None:
             raise RuntimeError(f'no vicon pose on {self.args.vicon_topic} within 10s')
 
+        # silent until SETTLE after start (publish can stall 0.3 s while dds connects)
+        if (left := self.start_sec + SETTLE - self.get_time_sec()) > 0:
+            self.get_logger().info(f'standing still {left:.1f} s while ros connects')
+        while rclpy.ok() and self.get_time_sec() < self.start_sec + SETTLE:
+            rclpy.spin_once(self, timeout_sec=0.02)
         self.home = self.pose()
         self.get_logger().info(f'home: x={self.home[0]:.3f} y={self.home[1]:.3f} '
                                f'yaw={math.degrees(self.home[2]):+.2f} deg')
+
+    def wait_for_line(self):
+        # silent until a line comes on stdin then the start pose is taken again
+        self.get_logger().info('ready')
+        while rclpy.ok() and not select.select([sys.stdin], [], [], 0)[0]:
+            rclpy.spin_once(self, timeout_sec=0.02)
+        self.home = self.pose()
+        return sys.stdin.readline()
 
     def start_control_loop(self, plan):
         self.get_logger().info(f'{len(plan)} commands planned')
@@ -239,8 +254,9 @@ def soft_stop(sender, decel, jerk, ang_decel):
     # a stall longer than COMMAND_GAP ends the ramp
 
 
-def run_motion(args, build_plan):
+def run_motion(args, build_plan, read_line=None):
     # check the yaw offset, create the node, run build_plan(args, home), finish with a zero burst
+    # read_line(args, line) takes a line from stdin first, the program is started ahead
     # returns exit status, 0 plan finished, 1 aborted, 2 finished but points skipped
     require_fresh_yaw_offset(args, args.vicon_yaw_offset_deg)
     args.friction = friction_table(args.friction)
@@ -250,6 +266,8 @@ def run_motion(args, build_plan):
 
     try:
         node.initialize()
+        if read_line:
+            read_line(args, node.wait_for_line())
         node.start_control_loop(build_plan(args, node.home))
         while rclpy.ok() and not node.is_finished:
             rclpy.spin_once(node, timeout_sec=0.1)

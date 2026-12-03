@@ -170,6 +170,7 @@ class TimedNode(Node):
 
 
 COMMAND_GAP = 0.09  # [s] the controller stops the wheels
+SETTLE = 7.0  # [s] new programs stay silent (publish can stall 0.3 s while dds connects)
 
 
 class TwistSender:

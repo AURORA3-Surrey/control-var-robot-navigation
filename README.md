@@ -17,6 +17,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - Live plots: install `ros-jazzy-plotjuggler-ros`, then `ros2 run plotjuggler plotjuggler`.
 - `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]` or `--points-file`)<br>
   after checking them against `room.json`. Needs a yaw calibration from the same day.
+  A new program stands still for its first 7s (while ROS connects, sending can stall 0.3 s).
 - `room.json` has room limits in Vicon coordinates and the speeds for sessions.<br>
   `min_speed` (forward, sideways) is the least speed near a point, below it the wheels stall on the carpet.<br>
   `soft_stop` (deceleration, jerk, angular deceleration) ramps every stop, without it stops are instant.<br>
@@ -35,7 +36,8 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Shift-click draws a path, Go path drives it, Loop repeats it until Stop.<br>
   Odometry ghost draws where the wheel odometry puts the robot, Precise sets the arrival tolerance.<br>
   Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@10.78.115.148`), with the robot's
-  `room.json` and yaw calibration. Takes the robot's `vicon_yaw_offset.json` at start for the drawn heading.
+  `room.json` and yaw calibration. Keeps one started and waiting, so the robot moves as soon as you click.<br>
+  Takes the robot's `vicon_yaw_offset.json` at start for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
 - `emergencystop.py` sends zero velocity, cannot stop a running script.
 - `vicon/connection_check.py` checks the Vicon connection.

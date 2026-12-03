@@ -1,7 +1,9 @@
 # moves robot to points in vicon coordinates
 # --point x y [yaw_deg] or --points-file, checked against --room
+# --wait-for-points waits silent for {"tol": m, "points": [[x, y], ...]} on stdin
 
 import argparse
+import fcntl
 import json
 import math
 import sys
@@ -45,10 +47,28 @@ def build_goto_plan(args, home):
     return plan
 
 
+LOCK = '/tmp/vicon_goto.lock'  # one gui move at a time
+
+
+def read_points_line(args, line):
+    # gui target
+    if not line.strip():
+        raise SystemExit(0)  # gui closed
+    args.lock = open(LOCK, 'w')  # held until exit
+    try:
+        fcntl.flock(args.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit('another vicon_goto.py is moving the robot')
+    target = json.loads(line)
+    args.position_tol = float(target['tol'])
+    args.points = [make_point([float(n) for n in point]) for point in target['points']]
+
+
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--point', type=float, nargs='+', action='append', default=[])
     p.add_argument('--points-file')
+    p.add_argument('--wait-for-points', action='store_true')
     p.add_argument('--room')
     p.add_argument('--no-room-check', action='store_true')
     p.add_argument('--wait', type=float, default=5.0)  # [s] at each point
@@ -60,15 +80,16 @@ def parse_args():
         args.points += read_points_file(args.points_file) if args.points_file else []
     except ValueError:
         p.error('a point is x y or x y yaw_deg')
-    if not args.points:
-        p.error('give --point or --points-file')
+    if not args.points and not args.wait_for_points:
+        p.error('give --point, --points-file or --wait-for-points')
     if not args.room and not args.no_room_check:
         p.error('give --room or --no-room-check')
     return args
 
 
 def main():
-    sys.exit(run_motion(parse_args(), build_goto_plan))
+    args = parse_args()
+    sys.exit(run_motion(args, build_goto_plan, read_points_line if args.wait_for_points else None))
 
 
 if __name__ == '__main__':
