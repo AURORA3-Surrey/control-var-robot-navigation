@@ -17,6 +17,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - Live plots: install `ros-jazzy-plotjuggler-ros`, then `ros2 run plotjuggler plotjuggler`.
 - `vicon_goto.py` moves the robot to points given in Vicon coordinates (`--point x y [yaw_deg]` or `--points-file`)<br>
   after checking them against `room.json`. Needs a yaw calibration from the same day.
+  Without `yaw_deg` the robot keeps its heading, it turns back to it on arrival.
   A new program stands still for its first 7s (while ROS connects, sending can stall 0.3 s).
 - `room.json` has room limits in Vicon coordinates and the speeds for sessions.<br>
   `min_speed` (forward, sideways) is the least speed near a point, below it the wheels stall on the carpet.<br>

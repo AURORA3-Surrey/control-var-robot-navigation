@@ -102,12 +102,11 @@ def build_session_plan(args, home):
                             [p.label for p in args.points])
     if problems:
         sys.exit('\n  ' + '\n  '.join(problems))
-    plan = [Wait(0.3)]
+    plan, heading = [Wait(0.3)], home[2]
     for point in args.points:
-        plan.append(MoveTo(point.x, point.y, args.retries))
-        if point.yaw is not None:
-            plan.append(Turn(point.yaw))
-        plan.append(Hold(point, args.results, args.trigger == 'enter'))
+        heading = heading if point.yaw is None else point.yaw  # no heading given so keep the last
+        plan += [MoveTo(point.x, point.y, args.retries), Turn(heading),
+                 Hold(point, args.results, args.trigger == 'enter')]
     return plan
 
 

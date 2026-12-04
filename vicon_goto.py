@@ -38,12 +38,10 @@ def build_goto_plan(args, home):
         args.turn_speed = min(args.turn_speed, room.get('turn_speed', args.turn_speed))
         if problems:
             sys.exit('\n  ' + '\n  '.join(problems))
-    plan = [Wait(0.3)]
+    plan, heading = [Wait(0.3)], home[2]
     for x, y, yaw in args.points:
-        plan.append(MoveTo(x, y, args.retries))
-        if yaw is not None:
-            plan.append(Turn(yaw))
-        plan.append(Wait(args.wait))
+        heading = heading if yaw is None else yaw  # no heading given so keep the last one
+        plan += [MoveTo(x, y, args.retries), Turn(heading), Wait(args.wait)]
     return plan
 
 
