@@ -67,6 +67,8 @@ vicon_yaw_calibration.py ─────────────┴─► nav_ut
 
 `motion_node.py` holds `MotionNode` and `run_motion()`. The node follows the odometry (smooth pose and speed) and `PoseFusion` in
 `nav_utils.py` pulls it towards the Vicon pose (with the yaw offset). It aborts if the odometry is stale (0.5 s) or no Vicon sample was accepted for 3 s.
+`move_to` lets its plan wait while the robot is behind (from 0.06 m, fully at 0.12 m: carpet is slower on some headings).
+It aborts if the robot is more than 0.2 m from the plan or gains less than 2 cm along the line in 2 s, and retries a point not reached 5s after the plan ends.
 `demo/grid.py` contains the grid planner (`build_grid_plan`).
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method

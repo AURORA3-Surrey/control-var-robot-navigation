@@ -13,6 +13,9 @@ HEADROOM = 0.8             # profile accel share
 LAG = 0.14                 # [s] wheel lag
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
+LAG_FREE = 0.06            # [m] behind the plan up to this the plan runs on time
+LAG_HOLD = 0.12            # [m] behind the plan this far the plan waits (carpet is slower)
+NO_PROGRESS = (2.0, 0.02)  # [s] [m] abort if the robot gains less along the line meanwhile
 
 
 def world_to_body(vx_world, vy_world, yaw):
@@ -217,10 +220,15 @@ class MoveTo(Command):
         self.target_y = target_y
         self.retries = retries  # extra tries if not reached
         self.logged = False
+        self.clock = 0.0          # [s] plan time, slows while the robot is behind
+        self.last = None
+        self.homing_since = None
+        self.mark = None          # (time, progress) for the no progress check
 
     def step(self, node, now):
         a = node.args
-        elapsed = now - self.start_time
+        dt = 0.0 if self.last is None else now - self.last
+        self.last = now
         x, y, yaw = node.pose()
         start_x, start_y, start_yaw = self.start_pose
 
@@ -236,9 +244,15 @@ class MoveTo(Command):
         if T <= 0:
             return True
 
-        homing = elapsed >= T
-        vf = profile.velocity(elapsed)
-        pf = profile.position(elapsed - LAG)
+        d = math.hypot(dx, dy)
+        pf = profile.position(self.clock - LAG)
+        behind = ((start_x + dx * pf - x) * dx + (start_y + dy * pf - y) * dy) / d
+        self.clock += dt * clamp((LAG_HOLD - behind) / (LAG_HOLD - LAG_FREE), 0.0, 1.0)
+        homing = self.clock >= T
+        if homing and self.homing_since is None:
+            self.homing_since = now
+        vf = profile.velocity(self.clock)
+        pf = profile.position(self.clock - LAG)
 
         expected_x, expected_y = start_x + dx * pf, start_y + dy * pf
         err_x, err_y = expected_x - x, expected_y - y
@@ -255,6 +269,13 @@ class MoveTo(Command):
         vx_body, vy_body = world_to_body(vx_world, vy_world, yaw)
         heading_fix = heading_hold(node, normalize(start_yaw - yaw))
         verified = node.verified_pose()
+        if not homing and verified is not None:  # vicon, odometry runs on with wheels in the air
+            gone = ((verified[0] - start_x) * dx + (verified[1] - start_y) * dy) / d
+            if self.mark is None or gone >= self.mark[1] + NO_PROGRESS[1]:
+                self.mark = (now, gone)
+            elif now - self.mark[0] > NO_PROGRESS[0]:
+                node.abort('move_to makes no progress')
+                return True
         if homing and verified is not None:  # vicon error odometry runs while wheels slip
             ex, ey = world_to_body(self.target_x - verified[0], self.target_y - verified[1],
                                    verified[2])
@@ -269,7 +290,7 @@ class MoveTo(Command):
                 <= a.position_tol):
             node.send(0.0, 0.0, 0.0)
             return True
-        if elapsed >= T + a.homing_timeout:
+        if homing and now - self.homing_since >= a.homing_timeout:
             residual = math.hypot(err_x, err_y)
             if self.retries > 0:
                 node.get_logger().warning(f'move_to residual {residual:.3f}m at timeout, retrying')

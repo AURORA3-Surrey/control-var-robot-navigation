@@ -35,8 +35,8 @@ def add_motion_arguments(p):
     # k d v_s for x, y and yaw, friction compensation of the plan, else room or off
     p.add_argument('--friction', type=float, nargs=9)
     p.add_argument('--angle-tol', type=float, default=0.0087)
-    p.add_argument('--homing-timeout', type=float, default=3.0)
-    p.add_argument('--max-tracking-error', type=float, default=0.3)
+    p.add_argument('--homing-timeout', type=float, default=5.0)
+    p.add_argument('--max-tracking-error', type=float, default=0.2)
     p.add_argument('--rate', type=float, default=25.0)
     p.add_argument('--max-accel', type=float, default=0.3)
     p.add_argument('--max-ang-accel', type=float, default=0.5)
