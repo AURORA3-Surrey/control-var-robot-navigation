@@ -16,17 +16,17 @@ import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QPainter, QPen, QPolygonF
-from PyQt5.QtWidgets import QApplication, QCheckBox, QGridLayout, QLabel, QPushButton, QWidget
+from PyQt5.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
+from PyQt5.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QLabel, QPushButton, QVBoxLayout,
+                             QWidget)
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from nav_utils import (add_yaw_offset_arguments, init_ros, normalize, resolve_yaw_offset,
                        yaw_from_quaternion)
 from session import check_points
 
-ZOOM = 2     # window size, text and buttons
-SCALE = 85   # [px/m] at ZOOM 1
-MARGIN = 40  # [px]
+MARGIN = 0.15  # [m] around the room
+TEXT = 40      # text lines per window height (or 0.6 width)
 PRECISE, ROUGH = 0.005, 0.02  # [m] position tolerance, precise on/off
 RESPAWN = 5.0  # [s] least time between starting waiting vicon_goto.py programs
 
@@ -36,16 +36,25 @@ class RoomView(QWidget):
     def __init__(self, gui):
         super().__init__()
         self.gui = gui
-        (self.x0, x1), (y0, self.y1) = gui.room['x'], gui.room['y']
-        self.setFixedSize(round((x1 - self.x0) * SCALE) + 2 * MARGIN,
-                          round((self.y1 - y0) * SCALE) + 2 * MARGIN)
+        (x0, x1), (y0, y1) = gui.room['x'], gui.room['y']
+        self.x0, self.y1 = x0 - MARGIN, y1 + MARGIN  # top left corner
+        self.w, self.h = x1 - x0 + 2 * MARGIN, y1 - y0 + 2 * MARGIN
+        self.scale, self.left, self.top = 1.0, 0.0, 0.0
+        self.setMinimumSize(200, 200)
         self.setMouseTracking(True)
 
+    def resizeEvent(self, event):  # room as big as allowed
+        self.scale = min(self.width() / self.w, self.height() / self.h)  # [px/m]
+        self.left = (self.width() - self.w * self.scale) / 2
+        self.top = (self.height() - self.h * self.scale) / 2
+
     def to_screen(self, x, y):
-        return QPointF(MARGIN + (x - self.x0) * SCALE, MARGIN + (self.y1 - y) * SCALE)
+        return QPointF(self.left + (x - self.x0) * self.scale,
+                       self.top + (self.y1 - y) * self.scale)
 
     def to_room(self, event):
-        return self.x0 + (event.x() - MARGIN) / SCALE, self.y1 - (event.y() - MARGIN) / SCALE
+        return (self.x0 + (event.x() - self.left) / self.scale,
+                self.y1 - (event.y() - self.top) / self.scale)
 
     def box(self, x0, y0, x1, y1):
         return QRectF(self.to_screen(x0, y0), self.to_screen(x1, y1)).normalized()
@@ -92,10 +101,10 @@ class RoomView(QWidget):
         p.drawPolyline(QPolygonF(path))
         for i, point in enumerate(path, 1):
             p.drawText(point + QPointF(6, -6), str(i))
-            p.drawEllipse(point, 4, 4)
+            p.drawEllipse(point, self.scale * 0.05, self.scale * 0.05)
         p.setPen(QPen(QColor('#f1b53d'), 2))
         for point in gui.targets:
-            p.drawEllipse(self.to_screen(*point), 9, 9)
+            p.drawEllipse(self.to_screen(*point), self.scale * 0.1, self.scale * 0.1)
         if gui.ghost.isChecked() and gui.anchor:
             self.paint_robot(p, gui.odometry_pose(), QPen(QColor('#c8321e'), 2), Qt.NoBrush)
         if gui.pose:
@@ -103,7 +112,7 @@ class RoomView(QWidget):
 
     def paint_robot(self, p, pose, pen, brush):
         x, y, yaw = pose
-        length, width = (side * SCALE for side in self.gui.robot_size)
+        length, width = (side * self.scale for side in self.gui.robot_size)
         p.save()
         p.translate(self.to_screen(x, y))
         p.rotate(-math.degrees(yaw))  # screen y points down
@@ -111,7 +120,7 @@ class RoomView(QWidget):
         p.setBrush(brush)
         p.drawRect(QRectF(-length / 2, -width / 2, length, width))
         p.setBrush(QColor('#f1b53d'))
-        p.drawEllipse(QPointF(length / 4, 0), 5, 5)  # robot front
+        p.drawEllipse(QPointF(length / 4, 0), width / 9, width / 9)  # robot front
         p.restore()
 
 
@@ -137,24 +146,55 @@ class RoomGui(QWidget):
         self.stop_button = QPushButton('Stop', clicked=self.stop)
         self.precise = QCheckBox(f'Precise: {PRECISE * 1000:.0f} mm (off: {ROUGH * 1000:.0f} mm)',
                                  checked=True)
-        layout = QGridLayout(self)
-        layout.addWidget(self.view, 0, 0, 1, 2)
-        layout.addWidget(self.status, 1, 0, 1, 2)
-        layout.addWidget(self.coordinates, 2, 0, 1, 2)
-        layout.addWidget(self.precise, 3, 0)
-        layout.addWidget(self.loop, 3, 1)
-        layout.addWidget(self.home, 4, 0)
-        layout.addWidget(self.stop_button, 4, 1)
-        layout.addWidget(self.go_path, 5, 0)
-        layout.addWidget(self.clear, 5, 1)
-        layout.addWidget(self.ghost, 6, 0)
+        self.status.setWordWrap(True)
+        panel = QVBoxLayout()
+        panel.addStretch()  # centred top to bottom
+        for widget in (self.status, self.coordinates, self.home, self.stop_button, self.go_path,
+                       self.clear, self.loop, self.precise, self.ghost):
+            panel.addWidget(widget)
+        panel.addStretch()
+        self.split = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.split.addStretch()
+        self.split.addWidget(self.view, 1)
+        self.split.addLayout(panel)
+        self.split.addStretch()
         self.setWindowTitle('room')
         self.say('click to send the robot, shift-click to draw a path')
         self.refresh()
 
+    def resizeEvent(self, event):
+        w, h = self.width(), self.height()
+        aspect = self.view.w / self.view.h
+        if w > h:
+            self.split.setDirection(QBoxLayout.LeftToRight)
+            self.view.setMaximumSize(round(h * aspect), h)
+        else:
+            self.split.setDirection(QBoxLayout.TopToBottom)
+            self.view.setMaximumSize(w, round(w / aspect))
+        size = max(8, round(min(h, w * 0.6) / TEXT))
+        if self.font().pointSize() != size:
+            font = self.font()
+            font.setPointSize(size)
+            self.setFont(font)
+            font.setBold(True)
+            font.setPointSize(round(size * 1.3))
+            self.status.setFont(font)
+            box = round(QFontMetrics(font).height() * 0.6)
+            self.setStyleSheet(
+                f'QCheckBox::indicator {{ width: {box}px; height: {box}px;'
+                ' border: 2px solid gray; background: white }'
+                ' QCheckBox::indicator:checked { background: #356ef0 }'
+                f' QPushButton {{ padding: {box // 2}px }}')
+
+    def keyPressEvent(self, event):  # f11 full screen, esc to leave
+        if event.key() == Qt.Key_F11:
+            self.setWindowState(self.windowState() ^ Qt.WindowFullScreen)
+        elif event.key() == Qt.Key_Escape:
+            self.showNormal()
+
     def say(self, text, colour='black'):
         self.status.setText(text)
-        self.status.setStyleSheet(f'color: {colour}; font-weight: bold')
+        self.status.setStyleSheet(f'color: {colour}')
 
     def go_to(self, points, lap=False):
         if self.proc:
@@ -303,6 +343,7 @@ def parse_args():
     p.add_argument('--odom-topic', default='/do150_0092/platform/odom')
     p.add_argument('--robot-size', type=float, nargs=2, default=(0.686, 0.517))
     p.add_argument('--goto-args', default='')
+    p.add_argument('--full-screen', action='store_true')
     p.add_argument('--robot', default='robot@10.78.115.148')
     add_yaw_offset_arguments(p, '--vicon-yaw-offset-deg')
     return p.parse_args()
@@ -320,7 +361,7 @@ def main():
     subprocess.run(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3',
                     f'{args.robot}:aurora3-nav/vicon_yaw_offset.json', args.yaw_offset_file])
     offset = math.radians(resolve_yaw_offset(node, args, args.vicon_yaw_offset_deg))
-    os.environ.setdefault('QT_SCALE_FACTOR', str(ZOOM))
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     app = QApplication(sys.argv[:1])
     signal.signal(signal.SIGINT, signal.SIG_DFL)  # ctrl-c closes
 
@@ -348,7 +389,10 @@ def main():
 
     timer = QTimer(timeout=tick)
     timer.start(40)
-    gui.show()
+    if args.full_screen:
+        gui.showFullScreen()
+    else:
+        gui.showMaximized()
     app.exec_()
     launcher.close()
     node.destroy_node()
