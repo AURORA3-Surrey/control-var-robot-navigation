@@ -149,8 +149,9 @@ class RoomGui(QWidget):
         self.status.setWordWrap(True)
         panel = QVBoxLayout()
         panel.addStretch()  # centred top to bottom
-        for widget in (self.status, self.coordinates, self.home, self.stop_button, self.go_path,
-                       self.clear, self.loop, self.precise, self.ghost):
+        self.controls = (self.coordinates, self.home, self.stop_button, self.go_path, self.clear,
+                         self.loop, self.precise, self.ghost)
+        for widget in (self.status, *self.controls):
             panel.addWidget(widget)
         panel.addStretch()
         self.split = QBoxLayout(QBoxLayout.LeftToRight, self)
@@ -176,6 +177,8 @@ class RoomGui(QWidget):
             font = self.font()
             font.setPointSize(size)
             self.setFont(font)
+            for widget in self.controls:
+                widget.setFont(font)
             font.setBold(True)
             font.setPointSize(round(size * 1.3))
             self.status.setFont(font)
