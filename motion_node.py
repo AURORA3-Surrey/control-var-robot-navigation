@@ -47,6 +47,7 @@ def add_motion_arguments(p):
     p.add_argument('--vicon-topic', default='/vicon/Dingo/Dingo')
     # l1 or r1 held cancels a move
     p.add_argument('--joy-topic', default='/do150_0092/joy_teleop/joy')
+    p.add_argument('--joy-cmd-topic', default='/do150_0092/joy_teleop/cmd_vel')
     # longest time without vicon messg before aborting
     p.add_argument('--vicon-timeout', type=float, default=3.0)
     p.add_argument('--fuse-tau', type=float, default=0.2)
@@ -87,6 +88,8 @@ class MotionNode(TimedNode):
         self.create_subscription(PoseStamped, args.vicon_topic, self.on_vicon, feed_qos)
         self.create_subscription(Odometry, args.odom_topic, self.on_odom, feed_qos)
         self.create_subscription(Joy, args.joy_topic, self.on_joy, 10)
+        self.create_subscription(TwistStamped, args.joy_cmd_topic,
+                                 lambda msg: self.joystick_took_over(), 10)
         self.timer_period = 1.0 / self.args.rate
         self.control_timer = None
         self.sender = TwistSender(
@@ -109,10 +112,14 @@ class MotionNode(TimedNode):
         self.pose_seq += 1
 
     def on_joy(self, msg):
+        if any(msg.buttons[4:6]):  # l1, r1
+            self.joystick_took_over()
+
+    def joystick_took_over(self):
         # twist_mux puts the joystick first, once it sends a drive message no resume
-        if self.control_timer and not self.is_finished and any(msg.buttons[4:6]):  # l1, r1
+        if self.control_timer and not self.is_finished:
             self.sender.reset()
-            self.abort('joystick took over')
+            self.abort('joystick has priority')
 
     def on_vicon(self, msg):
         q = msg.pose.orientation

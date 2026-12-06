@@ -285,9 +285,11 @@ class MoveTo(Command):
 
         node.send(vx_body, vy_body, heading_fix, (*world_to_body(dx * vf, dy * vf, yaw), 0.0))
 
-        if (homing and verified is not None and abs(node.speed) < 0.02
-                and math.hypot(self.target_x - verified[0], self.target_y - verified[1])
-                <= a.position_tol):
+        miss = None if verified is None else math.hypot(self.target_x - verified[0],
+                                                       self.target_y - verified[1])
+        if homing and miss is not None and abs(node.speed) < 0.02 and miss <= a.position_tol:
+            node.get_logger().info(f'reached ({self.target_x:+.2f}, {self.target_y:+.2f}), '
+                                   f'{miss * 1000:.1f} mm off')
             node.send(0.0, 0.0, 0.0)
             return True
         if homing and now - self.homing_since >= a.homing_timeout:

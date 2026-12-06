@@ -9,7 +9,7 @@ import shlex
 import signal
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 from collections import deque
 import rclpy
@@ -131,6 +131,7 @@ class RoomGui(QWidget):
         self.room, self.robot_size, self.start_goto = room, robot_size, start_goto
         self.clearance = room.get('clearance', 0.5)
         self.pose = self.cursor = self.proc = None  # pose (x, y, yaw)
+        self.reached = 0  # points reached in this move
         self.stopped = self.looping = False
         self.odom = self.anchor = None  # odometry pose, (vicon, odometry) at the start
         self.targets, self.path = [], []  # points being driven, path being drawn
@@ -216,6 +217,7 @@ class RoomGui(QWidget):
                 self.anchor = self.odom and (self.pose, self.odom)
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc, self.log = self.start_goto(self.targets, tol)
+            self.reached = 0
             x, y = points[-1]
             self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
 
@@ -234,9 +236,12 @@ class RoomGui(QWidget):
             self.say('stopping', 'blue')
 
     def refresh(self):
-        if self.proc and self.proc.poll() is not None:
-            self.log.seek(0)
-            lines = self.log.read().splitlines() or ['']
+        reached = [line for line in self.log if ']: reached' in line] if self.proc else []
+        if len(reached) > self.reached:  # a point of the path reached
+            self.reached = len(reached)
+            self.say(reached[-1].split(']: ')[-1], 'green')
+        if self.proc and self.proc.poll() is not None and not self.proc.reader.is_alive():
+            lines = self.log or ['']
             why = next((line for line in reversed(lines) if 'ERROR' in line), lines[-1])
             if self.proc.returncode == 0:
                 miss = math.dist(self.targets[-1], self.pose[:2]) * 1000
@@ -306,11 +311,17 @@ class Launcher:
 
     def spawn(self):
         self.since = time.monotonic()
-        log = tempfile.TemporaryFile('w+')
-        proc = subprocess.Popen(goto_command(self.args), stdin=subprocess.PIPE, stdout=log,
-                                stderr=subprocess.STDOUT, text=True,
+        proc = subprocess.Popen(goto_command(self.args), stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                                 preexec_fn=die_with_gui if sys.platform == 'linux' else None)
+        log = []
+
+        def read():
+            for line in proc.stdout:
+                log.append(line.rstrip())
+        proc.reader = threading.Thread(target=read, daemon=True)
+        proc.reader.start()
         return proc, log
 
     def prepare(self):
