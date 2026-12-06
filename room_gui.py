@@ -240,6 +240,21 @@ def die_with_gui():
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 
 
+def die_with_gui_windows():
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateJobObjectW.restype = k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                            wintypes.DWORD)
+    k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    job = k32.CreateJobObjectW(None, None)
+    limits = (ctypes.c_uint32 * 36)()  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (64 bit)
+    limits[4] = 0x2000  # LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (job and k32.SetInformationJobObject(job, 9, limits, ctypes.sizeof(limits))
+            and k32.AssignProcessToJobObject(job, k32.GetCurrentProcess())):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 class Launcher:
     # keeps one vicon_goto.py started and waiting ready for next click
 
@@ -250,7 +265,9 @@ class Launcher:
         self.since = time.monotonic()
         log = tempfile.TemporaryFile('w+')
         proc = subprocess.Popen(goto_command(self.args), stdin=subprocess.PIPE, stdout=log,
-                                stderr=subprocess.STDOUT, text=True, preexec_fn=die_with_gui)
+                                stderr=subprocess.STDOUT, text=True,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                                preexec_fn=die_with_gui if sys.platform == 'linux' else None)
         return proc, log
 
     def prepare(self):
@@ -293,6 +310,8 @@ def parse_args():
 
 def main():
     args = parse_args()
+    if sys.platform == 'win32':
+        die_with_gui_windows()
     with open(args.room) as f:
         room = json.load(f)
     init_ros()

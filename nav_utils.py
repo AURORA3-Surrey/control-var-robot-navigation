@@ -149,7 +149,8 @@ def raise_keyboard_interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
-STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # SIGHUP: ssh session dropped
+STOP_SIGNALS = tuple(getattr(signal, n) for n in ('SIGINT', 'SIGTERM', 'SIGHUP')
+                     if hasattr(signal, n))
 
 
 def stop_on_signals():

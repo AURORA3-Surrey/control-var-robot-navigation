@@ -59,12 +59,16 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 ## Structure
 
 ```
-demo/grid.py ────┐
-vicon_goto.py ───┼─► motion_node.py ──┬─► motion_commands.py   Wait, Turn, MoveTo,
-run_session.py ──┘                    │                        PD TrackingCorrection
-vicon_yaw_calibration.py ─────────────┴─► nav_utils.py        angle maths, yaw-offset file,
-                                                              PoseFusion, TwistSender (accel limit),
-                                                              shutdown helpers
+room_gui.py (computer) --ssh, clicked points--> vicon_goto.py (robot)
+room.json, room_demo.json: room limits, keep-out boxes, home, dashed line
+
+demo/grid.py -----+
+vicon_goto.py ----+--> motion_node.py ----+--> motion_commands.py  Wait, Turn, MoveTo,
+run_session.py ---+    in: vicon, odom,   |                        PD TrackingCorrection
+                       joystick (L1, R1)  |
+vicon_yaw_calibration.py -----------------+--> nav_utils.py        angle maths, yaw-offset file,
+                                                                   PoseFusion, TwistSender (accel limit),
+                                                                   shutdown helpers
 ```
 
 `motion_node.py` holds `MotionNode` and `run_motion()`. The node follows the odometry (smooth pose and speed) and `PoseFusion` in
