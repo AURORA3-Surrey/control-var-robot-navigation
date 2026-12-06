@@ -131,7 +131,7 @@ class RoomGui(QWidget):
         self.room, self.robot_size, self.start_goto = room, robot_size, start_goto
         self.clearance = room.get('clearance', 0.5)
         self.pose = self.cursor = self.proc = None  # pose (x, y, yaw)
-        self.reached = 0  # points reached in this move
+        self.reached = self.lap = 0  # points reached in this move, laps of the loop
         self.stopped = self.looping = False
         self.odom = self.anchor = None  # odometry pose, (vicon, odometry) at the start
         self.targets, self.path = [], []  # points being driven, path being drawn
@@ -139,6 +139,8 @@ class RoomGui(QWidget):
         self.view = RoomView(self)
         self.status = QLabel()
         self.coordinates = QLabel()
+        self.next = QLabel()
+        self.next.setStyleSheet('color: blue')
         self.home = QPushButton('Go home', clicked=lambda: self.go_to([room.get('home', (0, 0))]))
         self.go_path = QPushButton('Go path', clicked=lambda: self.go_to(self.path))
         self.clear = QPushButton('Clear path', clicked=self.path.clear)
@@ -150,8 +152,8 @@ class RoomGui(QWidget):
         self.status.setWordWrap(True)
         panel = QVBoxLayout()
         panel.addStretch()  # centred top to bottom
-        self.controls = (self.coordinates, self.home, self.stop_button, self.go_path, self.clear,
-                         self.loop, self.precise, self.ghost)
+        self.controls = (self.next, self.coordinates, self.home, self.stop_button, self.go_path,
+                         self.clear, self.loop, self.precise, self.ghost)
         for widget in (self.status, *self.controls):
             panel.addWidget(widget)
         panel.addStretch()
@@ -217,9 +219,10 @@ class RoomGui(QWidget):
                 self.anchor = self.odom and (self.pose, self.odom)
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc, self.log = self.start_goto(self.targets, tol)
-            self.reached = 0
+            self.reached, self.lap = 0, self.lap + 1 if lap else 1
             x, y = points[-1]
-            self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
+            if not lap:
+                self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
 
     def odometry_pose(self):
         # where wheel odometry puts the robot
@@ -239,7 +242,7 @@ class RoomGui(QWidget):
         reached = [line for line in self.log if ']: reached' in line] if self.proc else []
         if len(reached) > self.reached:  # a point of the path reached
             self.reached = len(reached)
-            self.say(reached[-1].split(']: ')[-1], 'green')
+            self.say(f'point {self.reached} reached, {reached[-1].split(", ")[-1]}', 'green')
         if self.proc and self.proc.poll() is not None and not self.proc.reader.is_alive():
             lines = self.log or ['']
             why = next((line for line in reversed(lines) if 'ERROR' in line), lines[-1])
@@ -254,6 +257,11 @@ class RoomGui(QWidget):
             self.proc, self.targets = None, []
             if again and self.path:
                 self.go_to(self.path, lap=True)
+        if self.proc and self.reached < len(self.targets):
+            lap = f'lap {self.lap}, ' if self.looping else ''
+            self.next.setText(f'{lap}next: point {self.reached + 1} of {len(self.targets)}')
+        else:
+            self.next.setText(' ')
         text = ''
         if self.pose:
             self.trail.append(self.pose[:2])
