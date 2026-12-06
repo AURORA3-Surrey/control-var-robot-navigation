@@ -17,8 +17,8 @@ from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
 from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
-from PyQt5.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QLabel, QPushButton, QVBoxLayout,
-                             QWidget)
+from PyQt5.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QHBoxLayout, QLabel, QPushButton,
+                             QSpinBox, QVBoxLayout, QWidget)
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from nav_utils import (add_yaw_offset_arguments, init_ros, normalize, resolve_yaw_offset,
@@ -65,10 +65,20 @@ class RoomView(QWidget):
     def mousePressEvent(self, event):  # click: go there, shift-click: add to the path
         if event.button() != Qt.LeftButton:
             return
+        point = self.gui.with_heading(*self.to_room(event))
         if event.modifiers() & Qt.ShiftModifier:
-            self.gui.path.append(self.to_room(event))
+            self.gui.path.append(point)
         else:
-            self.gui.go_to([self.to_room(event)])
+            self.gui.go_to([point])
+
+    def paint_heading(self, p, x, y, *heading):
+        if heading:
+            yaw, pen = math.radians(heading[0]), QPen(p.pen().color(), 3)
+            p.save()
+            p.setPen(pen)
+            p.drawLine(self.to_screen(x, y),
+                       self.to_screen(x + 0.3 * math.cos(yaw), y + 0.3 * math.sin(yaw)))
+            p.restore()
 
     def paintEvent(self, event):
         gui, p = self.gui, QPainter(self)
@@ -97,14 +107,17 @@ class RoomView(QWidget):
         p.setPen(QPen(QColor('#9db5f5'), 2))  # where the robot went
         p.drawPolyline(QPolygonF([self.to_screen(x, y) for x, y in gui.trail]))
         p.setPen(QPen(Qt.darkGray, 1, Qt.DashLine))
-        path = [self.to_screen(x, y) for x, y in gui.path]
+        path = [self.to_screen(x, y) for x, y, *_ in gui.path]
         p.drawPolyline(QPolygonF(path))
         for i, point in enumerate(path, 1):
             p.drawText(point + QPointF(6, -6), str(i))
             p.drawEllipse(point, self.scale * 0.05, self.scale * 0.05)
+        for point in gui.path:
+            self.paint_heading(p, *point)
         p.setPen(QPen(QColor('#f1b53d'), 2))
         for point in gui.targets:
-            p.drawEllipse(self.to_screen(*point), self.scale * 0.1, self.scale * 0.1)
+            p.drawEllipse(self.to_screen(*point[:2]), self.scale * 0.1, self.scale * 0.1)
+            self.paint_heading(p, *point)
         if gui.ghost.isChecked() and gui.anchor:
             self.paint_robot(p, gui.odometry_pose(), QPen(QColor('#c8321e'), 2), Qt.NoBrush)
         if gui.pose:
@@ -149,13 +162,29 @@ class RoomGui(QWidget):
         self.stop_button = QPushButton('Stop', clicked=self.stop)
         self.precise = QCheckBox(f'Precise: {PRECISE * 1000:.0f} mm (off: {ROUGH * 1000:.0f} mm)',
                                  checked=True)
+        self.use_heading = QCheckBox('Heading')  # off: keep the heading
+        self.heading = QSpinBox(minimum=-180, maximum=180, suffix=' deg', wrapping=True,
+                                buttonSymbols=QSpinBox.NoButtons)  # type or -+
+        self.minus = QPushButton('-', autoRepeat=True, clicked=lambda: self.heading.stepBy(-1))
+        self.plus = QPushButton('+', autoRepeat=True, clicked=lambda: self.heading.stepBy(1))
+        self.turn = QPushButton('Turn', clicked=lambda: self.go_to(
+            [self.with_heading(*self.pose[:2], always=True)] if self.pose else []))
+        heading_row = QHBoxLayout()
+        for widget in (self.use_heading, self.minus, self.heading, self.plus, self.turn):
+            heading_row.addWidget(widget)
         self.status.setWordWrap(True)
         panel = QVBoxLayout()
         panel.addStretch()  # centred top to bottom
-        self.controls = (self.next, self.coordinates, self.home, self.stop_button, self.go_path,
-                         self.clear, self.loop, self.precise, self.ghost)
-        for widget in (self.status, *self.controls):
+        above = (self.next, self.coordinates, self.home, self.stop_button, self.go_path,
+                 self.clear)
+        below = (self.loop, self.precise, self.ghost)
+        for widget in (self.status, *above):
             panel.addWidget(widget)
+        panel.addLayout(heading_row)
+        for widget in below:
+            panel.addWidget(widget)
+        self.controls = (*above, self.use_heading, self.minus, self.heading, self.plus, self.turn,
+                         *below)
         panel.addStretch()
         self.split = QBoxLayout(QBoxLayout.LeftToRight, self)
         self.split.addStretch()
@@ -172,9 +201,11 @@ class RoomGui(QWidget):
         if w > h:
             self.split.setDirection(QBoxLayout.LeftToRight)
             self.view.setMaximumSize(round(h * aspect), h)
+            self.status.setMaximumWidth(round(w * 0.3))
         else:
             self.split.setDirection(QBoxLayout.TopToBottom)
             self.view.setMaximumSize(w, round(w / aspect))
+            self.status.setMaximumWidth(w)
         size = max(8, round(min(h, w * 0.6) / TEXT))
         if self.font().pointSize() != size:
             font = self.font()
@@ -202,6 +233,12 @@ class RoomGui(QWidget):
         self.status.setText(text)
         self.status.setStyleSheet(f'color: {colour}')
 
+    def with_heading(self, x, y, always=False):
+        # heading 0 deg faces +x (east), 90 deg +y (north)
+        if always or self.use_heading.isChecked():
+            return x, y, self.heading.value()
+        return x, y
+
     def go_to(self, points, lap=False):
         if self.proc:
             self.say('still moving, press Stop first', 'red')
@@ -209,7 +246,7 @@ class RoomGui(QWidget):
             self.say('no vicon pose yet', 'red')
         elif not points:
             self.say('shift-click to draw a path first', 'red')
-        elif problems := check_points(self.pose[:2], [(x, y, None) for x, y in points],
+        elif problems := check_points(self.pose[:2], [(x, y, None) for x, y, *_ in points],
                                       self.room, self.clearance):
             self.say(f'refused: {problems[0]}', 'red')
         else:
@@ -220,7 +257,7 @@ class RoomGui(QWidget):
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc, self.log = self.start_goto(self.targets, tol)
             self.reached, self.lap = 0, self.lap + 1 if lap else 1
-            x, y = points[-1]
+            x, y = points[-1][:2]
             if not lap:
                 self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
 
@@ -247,7 +284,7 @@ class RoomGui(QWidget):
             lines = self.log or ['']
             why = next((line for line in reversed(lines) if 'ERROR' in line), lines[-1])
             if self.proc.returncode == 0:
-                miss = math.dist(self.targets[-1], self.pose[:2]) * 1000
+                miss = math.dist(self.targets[-1][:2], self.pose[:2]) * 1000
                 self.say(f'arrived, {miss:.1f} mm from the target', 'green')
             elif self.stopped:
                 self.say('stop sent', 'red')
