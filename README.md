@@ -26,6 +26,8 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   while the plan moves (v is the plan speed), without it none. With it the x-y speed is capped at 0.24 m/s.
   A keep-out box is `[x0, y0, x1, y1]`, two opposite corners in metres. To measure one, push the robot against the
   obstacle, use `ros2 topic echo --once --field pose.position /vicon/Dingo/Dingo` and add 0.259 m (side) 0.343 m (front).
+- `room_demo.json` is the open day room with only west half available (`keep_out` boxes for the east half and the
+  entrance), `boundary_x` draws a dashed line.
 - `check_session.py` checks a session file (csv of points, `label,x,y,yaw_deg,wait_s`) against `room.json`.
   Format described at beginning of `session.py`.
 - `run_session.py` runs a session file and writes a results csv with the Vicon pose reached at each point.<br>
@@ -67,8 +69,9 @@ vicon_yaw_calibration.py ─────────────┴─► nav_ut
 
 `motion_node.py` holds `MotionNode` and `run_motion()`. The node follows the odometry (smooth pose and speed) and `PoseFusion` in
 `nav_utils.py` pulls it towards the Vicon pose (with the yaw offset). It aborts if the odometry is stale (0.5 s) or no Vicon sample was accepted for 3 s.
+It aborts a move when L1 or R1 is held on the joystick (`--joy-topic`).
 `move_to` lets its plan wait while the robot is behind (from 0.06 m, fully at 0.12 m: carpet is slower on some headings).
-It aborts if the robot is more than 0.2 m from the plan or gains less than 2 cm along the line in 2 s, and retries a point not reached 5s after the plan ends.
+It aborts if the robot is more than 0.2 m from the plan or gains less than 2 cm along the line in 2 s, and retries a point not reached 5 s after the plan ends.
 `demo/grid.py` contains the grid planner (`build_grid_plan`).
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method

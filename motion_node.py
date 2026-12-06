@@ -9,6 +9,7 @@ from collections import deque
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import Joy
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from nav_utils import (COMMAND_GAP, SETTLE, PoseFusion, TimedNode, TwistSender,
                        add_yaw_offset_arguments, clamp, ignore_stop_signals, init_ros, normalize,
@@ -44,6 +45,8 @@ def add_motion_arguments(p):
     p.add_argument('--odom-topic', default='/do150_0092/platform/odom')
     p.add_argument('--odom-timeout', type=float, default=0.5)
     p.add_argument('--vicon-topic', default='/vicon/Dingo/Dingo')
+    # l1 or r1 held cancels a move
+    p.add_argument('--joy-topic', default='/do150_0092/joy_teleop/joy')
     # longest time without vicon messg before aborting
     p.add_argument('--vicon-timeout', type=float, default=3.0)
     p.add_argument('--fuse-tau', type=float, default=0.2)
@@ -83,6 +86,7 @@ class MotionNode(TimedNode):
                               history=HistoryPolicy.KEEP_LAST, depth=10)
         self.create_subscription(PoseStamped, args.vicon_topic, self.on_vicon, feed_qos)
         self.create_subscription(Odometry, args.odom_topic, self.on_odom, feed_qos)
+        self.create_subscription(Joy, args.joy_topic, self.on_joy, 10)
         self.timer_period = 1.0 / self.args.rate
         self.control_timer = None
         self.sender = TwistSender(
@@ -103,6 +107,12 @@ class MotionNode(TimedNode):
         self.last_odom_time = self.get_time_sec()
         self.pose_stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.pose_seq += 1
+
+    def on_joy(self, msg):
+        # twist_mux puts the joystick first, once it sends a drive message no resume
+        if self.control_timer and not self.is_finished and any(msg.buttons[4:6]):  # l1, r1
+            self.sender.reset()
+            self.abort('joystick took over')
 
     def on_vicon(self, msg):
         q = msg.pose.orientation

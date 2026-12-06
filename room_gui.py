@@ -81,6 +81,9 @@ class RoomView(QWidget):
         p.setBrush(Qt.lightGray)
         for keep_out in gui.room.get('keep_out', []):
             p.drawRect(self.box(*keep_out))
+        if (bx := gui.room.get('boundary_x')) is not None:
+            p.setPen(QPen(QColor('#f08c1e'), 3, Qt.DashLine))
+            p.drawLine(self.to_screen(bx, y0), self.to_screen(bx, y1))
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor('#9db5f5'), 2))  # where the robot went
         p.drawPolyline(QPolygonF([self.to_screen(x, y) for x, y in gui.trail]))
@@ -126,7 +129,7 @@ class RoomGui(QWidget):
         self.view = RoomView(self)
         self.status = QLabel()
         self.coordinates = QLabel()
-        self.origin = QPushButton('Return to origin', clicked=lambda: self.go_to([(0.0, 0.0)]))
+        self.home = QPushButton('Go home', clicked=lambda: self.go_to([room.get('home', (0, 0))]))
         self.go_path = QPushButton('Go path', clicked=lambda: self.go_to(self.path))
         self.clear = QPushButton('Clear path', clicked=self.path.clear)
         self.loop = QCheckBox('Loop the path')
@@ -140,7 +143,7 @@ class RoomGui(QWidget):
         layout.addWidget(self.coordinates, 2, 0, 1, 2)
         layout.addWidget(self.precise, 3, 0)
         layout.addWidget(self.loop, 3, 1)
-        layout.addWidget(self.origin, 4, 0)
+        layout.addWidget(self.home, 4, 0)
         layout.addWidget(self.stop_button, 4, 1)
         layout.addWidget(self.go_path, 5, 0)
         layout.addWidget(self.clear, 5, 1)
@@ -211,7 +214,7 @@ class RoomGui(QWidget):
         if self.cursor:
             text += f'    cursor ({self.cursor[0]:+.2f}, {self.cursor[1]:+.2f})'
         self.coordinates.setText(text)
-        self.origin.setEnabled(not self.proc)
+        self.home.setEnabled(not self.proc)
         self.go_path.setEnabled(not self.proc)
         self.stop_button.setEnabled(bool(self.proc))
         self.view.update()
@@ -222,11 +225,11 @@ class RoomGui(QWidget):
 
 
 def goto_command(args):
-    # vicon_goto.py on the robot with its room.json and yaw calibration, waiting for points,
+    # vicon_goto.py on the robot with the room file of the same name and its yaw calibration,
     # it takes /tmp/vicon_goto.lock when the points come
     goto = ['python3', 'vicon_goto.py',
             '--wait', '0', '--wait-for-points',
-            '--room', 'room.json', '--vicon-topic', args.vicon_topic,
+            '--room', os.path.basename(args.room), '--vicon-topic', args.vicon_topic,
             *shlex.split(args.goto_args)]
     remote = f'cd aurora3-nav && exec env RCUTILS_COLORIZED_OUTPUT=0 {shlex.join(goto)}'
     return ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', args.robot,
