@@ -78,7 +78,7 @@ class RoomView(QWidget):
         o = self.to_screen(0, 0)  # vicon origin
         p.drawLine(o - QPointF(6, 0), o + QPointF(6, 0))
         p.drawLine(o - QPointF(0, 6), o + QPointF(0, 6))
-        p.setBrush(Qt.lightGray)
+        p.setBrush(QColor(128, 128, 128, 70))  # transparency
         for keep_out in gui.room.get('keep_out', []):
             p.drawRect(self.box(*keep_out))
         if (bx := gui.room.get('boundary_x')) is not None:

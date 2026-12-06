@@ -27,7 +27,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   A keep-out box is `[x0, y0, x1, y1]`, two opposite corners in metres. To measure one, push the robot against the
   obstacle, use `ros2 topic echo --once --field pose.position /vicon/Dingo/Dingo` and add 0.259 m (side) 0.343 m (front).
 - `room_demo.json` is the open day room with only west half available (`keep_out` boxes for the east half and the
-  entrance), `boundary_x` draws a dashed line.
+  entrance), `keep_out_clearance` 0 lets the robot's centre go up to the grey boxes, `boundary_x` draws dashed line.
 - `check_session.py` checks a session file (csv of points, `label,x,y,yaw_deg,wait_s`) against `room.json`.
   Format described at beginning of `session.py`.
 - `run_session.py` runs a session file and writes a results csv with the Vicon pose reached at each point.<br>

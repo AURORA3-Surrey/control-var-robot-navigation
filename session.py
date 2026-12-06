@@ -1,7 +1,8 @@
 # csv header label,x,y,yaw_deg,wait_s, one row per point, x y in vicon coordinates [m]
 # (label, yaw_deg and wait_s can be blank, a blank yaw_deg keeps the last heading)
 # room file: {"x": [min, max], "y": [min, max], "keep_out": [[x0, y0, x1, y1], ...],
-# "clearance": 0.5, "max_speed": 0.1, "turn_speed": 0.25, "min_speed": [fwd, side],
+# "clearance": 0.5, "keep_out_clearance": clearance, "max_speed": 0.1, "turn_speed": 0.25,
+# "min_speed": [fwd, side],
 # "soft_stop": [decel, jerk, ang_decel], "friction": {"x": [k, d, v_s], "y": [...], "z": [...]}
 # (both optional)}
 
@@ -59,6 +60,7 @@ def check_points(start, points, room, clearance, labels=None):
     (xmin, xmax), (ymin, ymax) = room['x'], room['y']
     problems = []
     px, py = start
+    box_clearance = room.get('keep_out_clearance', clearance)
     for number, (x, y, *_) in enumerate(points, 1):
         name = labels[number - 1] if labels else number
         if not (xmin + clearance <= x <= xmax - clearance
@@ -68,7 +70,7 @@ def check_points(start, points, room, clearance, labels=None):
         steps = max(int(math.hypot(x - px, y - py) / PATH_STEP), 1)
         for i in range(steps + 1):
             cx, cy = px + (x - px) * i / steps, py + (y - py) * i / steps
-            if any(near_box(cx, cy, box, clearance) for box in room.get('keep_out', [])):
+            if any(near_box(cx, cy, box, box_clearance) for box in room.get('keep_out', [])):
                 problems.append(f'the move to point {name} passes a keep-out box')
                 break
         px, py = x, y
