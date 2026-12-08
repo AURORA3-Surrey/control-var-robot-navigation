@@ -162,17 +162,19 @@ class Wait(Command):
 
 
 class Turn(Command):
-    # rotate to absolute yaw
+    # rotate to absolute yaw, then back onto the spot (x, y) if the turn moved it
     name = 'turn'
 
-    def __init__(self, target_yaw):
+    def __init__(self, target_yaw, spot=None):
         self.target_yaw = target_yaw
+        self.spot = spot
         self.logged = False
 
     def step(self, node, now):
         a = node.args
         elapsed = now - self.start_time
         x, y, yaw = node.pose()
+        start_x, start_y = self.spot or self.start_pose[:2]
         start_yaw = self.start_pose[2]
         angle = normalize(self.target_yaw - start_yaw)
 
@@ -201,12 +203,18 @@ class Turn(Command):
         verified = node.verified_pose()  # arrival needs a fresh vicon sample in tolerance
         if (homing and verified is not None and abs(node.yaw_rate) < 0.05
                 and abs(normalize(self.target_yaw - verified[2])) <= a.angle_tol):
+            miss = math.hypot(start_x - verified[0], start_y - verified[1])
             node.get_logger().info(
-                f"landed {math.degrees(normalize(self.target_yaw - yaw)):+.2f} deg off")
+                f"landed {math.degrees(normalize(self.target_yaw - yaw)):+.2f} deg off, "
+                f"{miss * 1000:.1f} mm from its spot")
             node.send(0.0, 0.0, 0.0)
+            if miss > a.position_tol:  # back onto spot heading held
+                node.plan.appendleft(MoveTo(start_x, start_y, skip=False))
             return True
         if homing and elapsed >= T + a.homing_timeout:
             node.get_logger().warning(f'turn residual {math.degrees(error):.2f} deg at timeout')
+            if math.hypot(start_x - x, start_y - y) > a.position_tol:
+                node.plan.appendleft(MoveTo(start_x, start_y, skip=False))
             return True
         return False
 
@@ -215,10 +223,11 @@ class MoveTo(Command):
     # straight line to a point in the world frame
     name = 'move_to'
 
-    def __init__(self, target_x, target_y, retries=0):
+    def __init__(self, target_x, target_y, retries=0, skip=True):
         self.target_x = target_x
         self.target_y = target_y
         self.retries = retries  # extra tries if not reached
+        self.skip = skip        # not reached skips the point
         self.logged = False
         self.clock = 0.0          # [s] plan time, slows while the robot is behind
         self.last = None
@@ -296,7 +305,10 @@ class MoveTo(Command):
             residual = math.hypot(err_x, err_y)
             if self.retries > 0:
                 node.get_logger().warning(f'move_to residual {residual:.3f}m at timeout, retrying')
-                node.plan.appendleft(MoveTo(self.target_x, self.target_y, self.retries - 1))
+                node.plan.appendleft(
+                    MoveTo(self.target_x, self.target_y, self.retries - 1, self.skip))
+            elif not self.skip:
+                node.get_logger().warning(f'move_to residual {residual:.3f}m at timeout')
             else:
                 node.get_logger().error(f'move_to residual {residual:.3f}m at timeout, skipped')
                 node.skipped.append((self.target_x, self.target_y))

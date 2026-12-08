@@ -41,7 +41,7 @@ def build_goto_plan(args, home):
     plan, heading = [Wait(0.3)], home[2]
     for x, y, yaw in args.points:
         heading = heading if yaw is None else yaw  # no heading given so keep the last one
-        plan += [MoveTo(x, y, args.retries), Turn(heading), Wait(args.wait)]
+        plan += [MoveTo(x, y, args.retries), Turn(heading, (x, y)), Wait(args.wait)]
     return plan
 
 

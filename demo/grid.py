@@ -51,11 +51,11 @@ def build_grid_plan(args, home):
         if problems:
             sys.exit('\n  ' + '\n  '.join(problems))
     for wx, wy in waypoints[1:]:
-        plan += [MoveTo(wx, wy), Turn(hyaw)]  # keeps the starting heading at every point
+        plan += [MoveTo(wx, wy), Turn(hyaw, (wx, wy))]  # keeps the starting heading at every point
 
     if not args.no_return_home:
         plan.append(MoveTo(hx, hy))
-        plan.append(Turn(hyaw))
+        plan.append(Turn(hyaw, (hx, hy)))
 
     plan.append(Wait(0.8))
     return plan

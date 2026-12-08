@@ -41,7 +41,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Shift-click draws a path, Go path drives it, Loop repeats it until Stop. Each point reached shows
   how far off it stopped.<br>
   Odometry ghost draws where the wheel odometry puts the robot, Precise sets the arrival tolerance.<br>
-  Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@10.78.115.148`), with the robot's
+  Runs `vicon_goto.py` on the robot over ssh (key: `ssh-copy-id robot@cpr-do150-0092.surrey.ac.uk`), with the robot's
   `room.json` and yaw calibration. Keeps one started and waiting, so the robot moves as soon as you click.<br>
   Takes the robot's `vicon_yaw_offset.json` at start for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
@@ -79,6 +79,7 @@ vicon_yaw_calibration.py -----------------+--> nav_utils.py        angle maths, 
 It aborts a move when L1 or R1 is held on the joystick (`--joy-topic`, `--joy-cmd-topic`).
 `move_to` lets its plan wait while the robot is behind (from 0.06 m, fully at 0.12 m: carpet is slower on some headings).
 It aborts if the robot is more than 0.2 m from the plan or gains less than 2 cm along the line in 2 s, and retries a point not reached 5 s after the plan ends.
+After a `turn` the robot moves back onto its point if the turn moved it beyond the arrival tolerance.
 `demo/grid.py` contains the grid planner (`build_grid_plan`).
 
 To add a new motion, add a `Command` subclass in `motion_commands.py` with a `step(node, now)` method

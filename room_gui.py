@@ -148,6 +148,7 @@ class RoomGui(QWidget):
         self.clearance = room.get('clearance', 0.5)
         self.pose = self.cursor = self.proc = None  # pose (x, y, yaw)
         self.reached = self.lap = 0  # points reached in this move, laps of the loop
+        self.reached_text = None
         self.stopped = self.looping = self.turning = False
         self.odom = self.anchor = None  # odometry pose, (vicon, odometry) at the start
         self.targets, self.path = [], []  # points being driven, path being drawn
@@ -262,6 +263,7 @@ class RoomGui(QWidget):
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc, self.log = self.start_goto(self.targets, tol)
             self.reached, self.lap = 0, self.lap + 1 if lap else 1
+            self.reached_text = None
             x, y = points[-1][:2]
             if turn:
                 self.say(f'turning to {points[-1][2]:+d} deg', 'blue')
@@ -283,9 +285,16 @@ class RoomGui(QWidget):
             self.say('stopping', 'blue')
 
     def refresh(self):
-        reached = [line for line in self.log if ']: reached' in line] if self.proc else []
-        if len(reached) > self.reached:  # a point of the path reached
-            self.reached = len(reached)
+        reached = []
+        for line in self.log if self.proc else []:
+            if ']: reached' in line:
+                text = line.split(']: ')[-1]
+                if reached and text.split(',')[:2] == reached[-1].split(',')[:2]:
+                    reached[-1] = text
+                else:
+                    reached.append(text)
+        if reached and reached[-1] != self.reached_text:  # a point of the path reached
+            self.reached, self.reached_text = len(reached), reached[-1]
             if len(self.targets) > 1 and not self.turning:
                 self.say(f'point {self.reached} reached, {reached[-1].split(", ")[-1]}', 'green')
         if self.proc and self.proc.poll() is not None and not self.proc.reader.is_alive():
@@ -298,7 +307,8 @@ class RoomGui(QWidget):
                     f', {abs(math.degrees(normalize(self.pose[2] - math.radians(target[2])))):.1f}'
                     ' deg off')
                 if self.turning:
-                    self.say(f'turned to {target[2]:+d} deg{off}', 'green')
+                    self.say(f'turned to {target[2]:+d} deg{off}, {miss:.1f} mm from its spot',
+                             'green')
                 else:
                     self.say(f'arrived, {miss:.1f} mm from the target{off}', 'green')
             elif self.stopped:
@@ -418,7 +428,7 @@ def parse_args():
     p.add_argument('--robot-size', type=float, nargs=2, default=(0.686, 0.517))
     p.add_argument('--goto-args', default='')
     p.add_argument('--full-screen', action='store_true')
-    p.add_argument('--robot', default='robot@10.78.115.148')
+    p.add_argument('--robot', default='robot@cpr-do150-0092.surrey.ac.uk')
     add_yaw_offset_arguments(p, '--vicon-yaw-offset-deg')
     return p.parse_args()
 
