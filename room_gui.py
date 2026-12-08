@@ -114,14 +114,17 @@ class RoomView(QWidget):
             p.drawEllipse(point, self.scale * 0.05, self.scale * 0.05)
         for point in gui.path:
             self.paint_heading(p, *point)
-        p.setPen(QPen(QColor('#f1b53d'), 2))
-        for point in gui.targets:
-            p.drawEllipse(self.to_screen(*point[:2]), self.scale * 0.1, self.scale * 0.1)
-            self.paint_heading(p, *point)
         if gui.ghost.isChecked() and gui.anchor:
             self.paint_robot(p, gui.odometry_pose(), QPen(QColor('#c8321e'), 2), Qt.NoBrush)
         if gui.pose:
             self.paint_robot(p, gui.pose, Qt.NoPen, QColor('#356ef0'))
+        target = QPen(QColor('#f1b53d'), 3)  # on top so turn on the spot shows
+        for x, y, *heading in gui.targets:
+            p.setPen(target)
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(self.to_screen(x, y), self.scale * 0.1, self.scale * 0.1)
+            if heading:  # robot outline as it should end
+                self.paint_robot(p, (x, y, math.radians(heading[0])), target, Qt.NoBrush)
 
     def paint_robot(self, p, pose, pen, brush):
         x, y, yaw = pose
@@ -145,7 +148,7 @@ class RoomGui(QWidget):
         self.clearance = room.get('clearance', 0.5)
         self.pose = self.cursor = self.proc = None  # pose (x, y, yaw)
         self.reached = self.lap = 0  # points reached in this move, laps of the loop
-        self.stopped = self.looping = False
+        self.stopped = self.looping = self.turning = False
         self.odom = self.anchor = None  # odometry pose, (vicon, odometry) at the start
         self.targets, self.path = [], []  # points being driven, path being drawn
         self.trail = deque(maxlen=750)  # 30 s at 25 Hz
@@ -168,7 +171,7 @@ class RoomGui(QWidget):
         self.minus = QPushButton('-', autoRepeat=True, clicked=lambda: self.heading.stepBy(-1))
         self.plus = QPushButton('+', autoRepeat=True, clicked=lambda: self.heading.stepBy(1))
         self.turn = QPushButton('Turn', clicked=lambda: self.go_to(
-            [self.with_heading(*self.pose[:2], always=True)] if self.pose else []))
+            [self.with_heading(*self.pose[:2], always=True)] if self.pose else [], turn=True))
         heading_row = QHBoxLayout()
         for widget in (self.use_heading, self.minus, self.heading, self.plus, self.turn):
             heading_row.addWidget(widget)
@@ -239,9 +242,9 @@ class RoomGui(QWidget):
             return x, y, self.heading.value()
         return x, y
 
-    def go_to(self, points, lap=False):
+    def go_to(self, points, lap=False, turn=False):
         if self.proc:
-            self.say('still moving, press Stop first', 'red')
+            self.say(f'still {"turning" if self.turning else "moving"}, wait or press Stop', 'red')
         elif not self.pose:
             self.say('no vicon pose yet', 'red')
         elif not points:
@@ -250,15 +253,19 @@ class RoomGui(QWidget):
                                       self.room, self.clearance):
             self.say(f'refused: {problems[0]}', 'red')
         else:
-            self.targets, self.stopped = list(points), False
+            self.targets, self.stopped, self.turning = list(points), False, turn
             self.looping = points is self.path  # loop only the drawn path
+            if not lap:
+                self.trail.clear()  # this move only
             if not (lap and self.anchor):  # ghost drifts lap after lap
                 self.anchor = self.odom and (self.pose, self.odom)
             tol = PRECISE if self.precise.isChecked() else ROUGH
             self.proc, self.log = self.start_goto(self.targets, tol)
             self.reached, self.lap = 0, self.lap + 1 if lap else 1
             x, y = points[-1][:2]
-            if not lap:
+            if turn:
+                self.say(f'turning to {points[-1][2]:+d} deg', 'blue')
+            elif not lap:
                 self.say(f'moving to ({x:+.2f}, {y:+.2f}), {len(points)} point(s)', 'blue')
 
     def odometry_pose(self):
@@ -279,13 +286,21 @@ class RoomGui(QWidget):
         reached = [line for line in self.log if ']: reached' in line] if self.proc else []
         if len(reached) > self.reached:  # a point of the path reached
             self.reached = len(reached)
-            self.say(f'point {self.reached} reached, {reached[-1].split(", ")[-1]}', 'green')
+            if len(self.targets) > 1 and not self.turning:
+                self.say(f'point {self.reached} reached, {reached[-1].split(", ")[-1]}', 'green')
         if self.proc and self.proc.poll() is not None and not self.proc.reader.is_alive():
             lines = self.log or ['']
             why = next((line for line in reversed(lines) if 'ERROR' in line), lines[-1])
             if self.proc.returncode == 0:
-                miss = math.dist(self.targets[-1][:2], self.pose[:2]) * 1000
-                self.say(f'arrived, {miss:.1f} mm from the target', 'green')
+                target = self.targets[-1]
+                miss = math.dist(target[:2], self.pose[:2]) * 1000
+                off = '' if len(target) < 3 else (
+                    f', {abs(math.degrees(normalize(self.pose[2] - math.radians(target[2])))):.1f}'
+                    ' deg off')
+                if self.turning:
+                    self.say(f'turned to {target[2]:+d} deg{off}', 'green')
+                else:
+                    self.say(f'arrived, {miss:.1f} mm from the target{off}', 'green')
             elif self.stopped:
                 self.say('stop sent', 'red')
             else:
@@ -294,7 +309,7 @@ class RoomGui(QWidget):
             self.proc, self.targets = None, []
             if again and self.path:
                 self.go_to(self.path, lap=True)
-        if self.proc and self.reached < len(self.targets):
+        if self.proc and not self.turning and self.reached < len(self.targets):
             lap = f'lap {self.lap}, ' if self.looping else ''
             self.next.setText(f'{lap}next: point {self.reached + 1} of {len(self.targets)}')
         else:

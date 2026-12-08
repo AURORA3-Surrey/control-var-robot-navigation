@@ -37,6 +37,7 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - `aurora3_client.py` Python client for the gatekeeper. `examples/` has a session template.
 - `room_gui.py` top-down room view, click to send the robot to a specific point.<br>
   Heading (ticked) sets the angle the robot faces, typed or using the buttons (0 east, 90 north).<br>
+  Turn rotates the robot on the spot to that angle and shows how many degrees off it ended.<br>
   Shift-click draws a path, Go path drives it, Loop repeats it until Stop. Each point reached shows
   how far off it stopped.<br>
   Odometry ghost draws where the wheel odometry puts the robot, Precise sets the arrival tolerance.<br>
