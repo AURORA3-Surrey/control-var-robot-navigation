@@ -31,6 +31,7 @@ def add_motion_arguments(p):
     p.add_argument('--corr-max-d-error', type=float, default=1.0)
     p.add_argument('--position-tol', type=float, default=0.005)
     p.add_argument('--min-speed', type=float, nargs=2)  # [m/s] fwd side, else room or 0 0
+    p.add_argument('--min-turn', type=float)  # [rad/s] end of a turn, else room or 0
     # [m/s2 m/s3 rad/s2] ramped stop for tall payloads, else room or instant
     p.add_argument('--soft-stop', type=float, nargs=3)
     # k d v_s for x, y and yaw, friction compensation of the plan, else room or off

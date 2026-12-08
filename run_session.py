@@ -127,6 +127,7 @@ def parse_args():
         p.error('room file needs max_speed and turn_speed')
     args.clearance = args.room.get('clearance', 0.5)
     args.min_speed = args.min_speed or args.room.get('min_speed')
+    args.min_turn = args.min_turn or args.room.get('min_turn')
     args.soft_stop = args.soft_stop or args.room.get('soft_stop')
     args.friction = args.friction or args.room.get('friction')
     args.points, problems = read_session(args.session)

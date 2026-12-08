@@ -5,12 +5,15 @@
 
 from nav_utils import clamp, normalize
 import math
+import statistics
+from collections import deque
 
 PEAK_FACTOR = 35.0/16.0    # peak slope of position_factor, for soft stop
 JERK_FACTOR = 7.52         # largest slope of its velocity
 SMOOTH_TIME = 0.48         # [s] moving average of the trapezoid
 HEADROOM = 0.8             # profile accel share
 LAG = 0.14                 # [s] wheel lag
+STILL = 0.02               # [rad/s] turn rate taken as standing
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 LAG_FREE = 0.06            # [m] behind the plan up to this the plan runs on time
@@ -165,10 +168,12 @@ class Turn(Command):
     # rotate to absolute yaw, then back onto the spot (x, y) if the turn moved it
     name = 'turn'
 
-    def __init__(self, target_yaw, spot=None):
+    def __init__(self, target_yaw, spot=None, back=True):
         self.target_yaw = target_yaw
         self.spot = spot
+        self.back = back
         self.logged = False
+        self.offs = deque(maxlen=5)  # last vicon yaw errors
 
     def step(self, node, now):
         a = node.args
@@ -197,26 +202,37 @@ class Turn(Command):
         expected = angle * profile.position(elapsed - LAG)
         error = normalize(expected - turned)
 
-        w_correction = node.correct('turn', error, a.turn_speed, a.angle_tol)
-        node.send(wz=w_ff + w_correction, plan=(0.0, 0.0, w_ff))
+        # aims at half the tolerance
+        w = w_ff + node.correct('turn', error, a.turn_speed, a.angle_tol / 2)
+        if homing and abs(node.yaw_rate) < STILL:
+            w = push(w, error, a.min_turn or 0.0, a.angle_tol)
+        node.send(wz=w, plan=(0.0, 0.0, w_ff))
 
-        verified = node.verified_pose()  # arrival needs a fresh vicon sample in tolerance
-        if (homing and verified is not None and abs(node.yaw_rate) < 0.05
-                and abs(normalize(self.target_yaw - verified[2])) <= a.angle_tol):
+        verified = node.verified_pose()
+        if verified is not None:
+            self.offs.append(normalize(self.target_yaw - verified[2]))
+        off = statistics.median(self.offs) if len(self.offs) == self.offs.maxlen else math.pi
+        if (homing and verified is not None and abs(node.yaw_rate) < STILL
+                and abs(off) <= a.angle_tol):
             miss = math.hypot(start_x - verified[0], start_y - verified[1])
-            node.get_logger().info(
-                f"landed {math.degrees(normalize(self.target_yaw - yaw)):+.2f} deg off, "
-                f"{miss * 1000:.1f} mm from its spot")
+            node.get_logger().info(f"landed {math.degrees(off):+.2f} deg off, "
+                                   f"{miss * 1000:.1f} mm from its spot")
             node.send(0.0, 0.0, 0.0)
-            if miss > a.position_tol:  # back onto spot heading held
-                node.plan.appendleft(MoveTo(start_x, start_y, skip=False))
+            if miss > a.position_tol:
+                self.go_back(node, start_x, start_y)
             return True
         if homing and elapsed >= T + a.homing_timeout:
             node.get_logger().warning(f'turn residual {math.degrees(error):.2f} deg at timeout')
             if math.hypot(start_x - x, start_y - y) > a.position_tol:
-                node.plan.appendleft(MoveTo(start_x, start_y, skip=False))
+                self.go_back(node, start_x, start_y)
             return True
         return False
+
+    def go_back(self, node, x, y):
+        # back onto the spot then the heading
+        if self.back:
+            node.plan.appendleft(Turn(self.target_yaw, (x, y), back=False))
+            node.plan.appendleft(MoveTo(x, y, skip=False))
 
 
 class MoveTo(Command):

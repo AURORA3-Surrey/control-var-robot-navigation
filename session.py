@@ -2,7 +2,7 @@
 # (label, yaw_deg and wait_s can be blank, a blank yaw_deg keeps the last heading)
 # room file: {"x": [min, max], "y": [min, max], "keep_out": [[x0, y0, x1, y1], ...],
 # "clearance": 0.5, "keep_out_clearance": clearance, "max_speed": 0.1, "turn_speed": 0.25,
-# "min_speed": [fwd, side],
+# "min_speed": [fwd, side], "min_turn": rad/s,
 # "soft_stop": [decel, jerk, ang_decel], "friction": {"x": [k, d, v_s], "y": [...], "z": [...]}
 # (both optional)}
 
