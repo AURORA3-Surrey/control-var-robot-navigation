@@ -14,6 +14,9 @@ SMOOTH_TIME = 0.48         # [s] moving average of the trapezoid
 HEADROOM = 0.8             # profile accel share
 LAG = 0.14                 # [s] wheel lag
 STILL = 0.02               # [rad/s] turn rate taken as standing
+NUDGES = 10                # most nudges per turn
+SLIDE_MAX = 0.20           # [m] a turn sliding further off its spot aborts
+NUDGE_PAUSE = 1.2          # [s] 1.0 after the last nudge ends
 HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 LAG_FREE = 0.06            # [m] behind the plan up to this the plan runs on time
@@ -168,10 +171,13 @@ class Turn(Command):
     # rotate to absolute yaw, then back onto the spot (x, y) if the turn moved it
     name = 'turn'
 
-    def __init__(self, target_yaw, spot=None, back=True):
+    def __init__(self, target_yaw, spot=None, back=True, nudges=NUDGES):
         self.target_yaw = target_yaw
         self.spot = spot
         self.back = back
+        self.nudges = nudges  # left
+        self.nudging = False
+        self.first = True  # no nudge yet
         self.logged = False
         self.offs = deque(maxlen=5)  # last vicon yaw errors
 
@@ -204,9 +210,25 @@ class Turn(Command):
 
         # aims at half the tolerance
         w = w_ff + node.correct('turn', error, a.turn_speed, a.angle_tol / 2)
-        if homing and abs(node.yaw_rate) < STILL:
-            w = push(w, error, a.min_turn or 0.0, a.angle_tol)
-        node.send(wz=w, plan=(0.0, 0.0, w_ff))
+        kick = push(w, error, a.min_turn or 0.0, a.angle_tol)
+        nudge = homing and abs(node.yaw_rate) < STILL and kick != w
+        last = node.last_nudge
+        if nudge and self.first and now - last < NUDGE_PAUSE:
+            nudge = False
+        if nudge and not self.nudging:
+            if not self.nudges:
+                node.get_logger().warning(f'turn residual {math.degrees(error):.2f} deg '
+                                          f'after {NUDGES} nudges')
+                node.send(0.0, 0.0, 0.0)
+                return self.end(node, x, y, start_x, start_y)
+            if self.first:
+                self.first = False
+                node.get_logger().info(f'first nudge {now - last:.1f} s after the last nudge')
+            self.nudges -= 1
+        if nudge:
+            node.last_nudge = now
+        self.nudging = nudge
+        node.send(wz=kick if nudge else w, plan=(0.0, 0.0, w_ff))
 
         verified = node.verified_pose()
         if verified is not None:
@@ -216,22 +238,30 @@ class Turn(Command):
                 and abs(off) <= a.angle_tol):
             miss = math.hypot(start_x - verified[0], start_y - verified[1])
             node.get_logger().info(f"landed {math.degrees(off):+.2f} deg off, "
-                                   f"{miss * 1000:.1f} mm from its spot")
+                                   f"{miss * 1000:.1f} mm from its spot, "
+                                   f"{NUDGES - self.nudges} nudges")
             node.send(0.0, 0.0, 0.0)
             if miss > a.position_tol:
-                self.go_back(node, start_x, start_y)
+                self.go_back(node, start_x, start_y, miss)
             return True
         if homing and elapsed >= T + a.homing_timeout:
-            node.get_logger().warning(f'turn residual {math.degrees(error):.2f} deg at timeout')
-            if math.hypot(start_x - x, start_y - y) > a.position_tol:
-                self.go_back(node, start_x, start_y)
-            return True
+            node.get_logger().warning(f'turn residual {math.degrees(error):.2f} deg at timeout, '
+                                      f'{NUDGES - self.nudges} nudges')
+            return self.end(node, x, y, start_x, start_y)
         return False
 
-    def go_back(self, node, x, y):
+    def end(self, node, x, y, start_x, start_y):
+        miss = math.hypot(start_x - x, start_y - y)
+        if miss > node.args.position_tol:
+            self.go_back(node, start_x, start_y, miss)
+        return True
+
+    def go_back(self, node, x, y, miss):
         # back onto the spot then the heading
-        if self.back:
-            node.plan.appendleft(Turn(self.target_yaw, (x, y), back=False))
+        if miss > SLIDE_MAX:
+            node.abort(f'turn slid {miss:.2f} m off its spot, {NUDGES - self.nudges} nudges')
+        elif self.back:
+            node.plan.appendleft(Turn(self.target_yaw, (x, y), False, self.nudges))
             node.plan.appendleft(MoveTo(x, y, skip=False))
 
 

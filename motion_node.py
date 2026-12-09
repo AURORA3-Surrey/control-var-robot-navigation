@@ -202,6 +202,7 @@ class MotionNode(TimedNode):
         self.get_logger().info(f'{len(plan)} commands planned')
         self.plan.clear()
         self.plan.extend(plan)
+        self.last_nudge = self.get_time_sec()
         self.control_timer = self.create_timer(self.timer_period, self.control_tick)
 
     def control_tick(self):
