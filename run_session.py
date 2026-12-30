@@ -10,12 +10,12 @@ import select
 import sys
 import time
 from datetime import datetime, timezone
-from motion_commands import Command, MoveTo, Turn, Wait
+from motion_commands import Command, MeasurePose, MoveTo, Turn, Wait
 from motion_node import add_motion_arguments, run_motion
 from session import check_points, check_session, read_session
 
 COLUMNS = ['label', 'status', 'target_x', 'target_y', 'target_yaw_deg', 'x', 'y', 'yaw_deg',
-           'error_mm', 'start', 'end']
+           'error_mm', 'yaw_error_deg', 'sd_mm', 'start', 'end']
 
 
 def utc_now():
@@ -40,10 +40,7 @@ class Results:
         yaw = '' if point.yaw is None else f'{math.degrees(point.yaw):.2f}'
         row = dict(label=point.label, status=status, target_x=str(point.x), target_y=str(point.y),
                    target_yaw_deg=yaw, start=start, end=end)
-        if pose:
-            row.update(x=f'{pose[0]:.4f}', y=f'{pose[1]:.4f}',
-                       yaw_deg=f'{math.degrees(pose[2]):.2f}',
-                       error_mm=f'{1000 * math.hypot(pose[0] - point.x, pose[1] - point.y):.1f}')
+        row.update({k: str(v) for k, v in (pose or {}).items() if k != 'reached'})
         self.writer.writerow(row)
         self.file.flush()
         self.labels.add(point.label)
@@ -57,7 +54,7 @@ class Results:
 
 
 class Hold(Command):
-    # stands still and writes its row,
+    # waits after arrived() and writes its row
 
     name = 'hold'
 
@@ -66,23 +63,23 @@ class Hold(Command):
         self.results = results
         self.enter = enter
         self.utc_start = None
-        self.pose = None
+        self.pose = {}
 
     def stdin_ready(self):
         return bool(select.select([sys.stdin], [], [], 0)[0])
 
+    def arrived(self, pose):
+        while self.enter and self.stdin_ready() and os.read(sys.stdin.fileno(), 1024):
+            pass
+        self.utc_start = utc_now()
+        self.pose = pose
+        emit(event='arrived', label=self.point.label, **pose)
+
     def step(self, node, now):
         node.send(0.0, 0.0, 0.0)
-        if self.utc_start is None:
-            while self.enter and self.stdin_ready() and os.read(sys.stdin.fileno(), 1024):
-                pass
-            self.utc_start = utc_now()
-            self.pose = node.fusion.vicon
-            emit(event='arrived', label=self.point.label, x=self.pose[0], y=self.pose[1],
-                 yaw_deg=math.degrees(self.pose[2]))
-            if self.enter:
-                node.get_logger().info(f'point {self.point.label}: press Enter to continue')
         if self.enter:
+            if now == self.start_time:
+                node.get_logger().info(f'point {self.point.label}: press Enter to continue')
             done = self.stdin_ready()
             if done and not os.read(sys.stdin.fileno(), 1024):
                 node.abort('stdin closed')
@@ -90,7 +87,8 @@ class Hold(Command):
         else:
             done = now - self.start_time >= self.point.wait
         if done:
-            self.results.add(self.point, 'reached', self.pose, self.utc_start, utc_now())
+            self.results.add(self.point, 'reached' if self.pose['reached'] else 'off_target',
+                             self.pose, self.utc_start, utc_now())
         return done
 
     def skip(self):
@@ -105,8 +103,9 @@ def build_session_plan(args, home):
     plan, heading = [Wait(0.3)], home[2]
     for point in args.points:
         heading = heading if point.yaw is None else point.yaw  # no heading given so keep the last
+        hold = Hold(point, args.results, args.trigger == 'enter')
         plan += [MoveTo(point.x, point.y, args.retries), Turn(heading, (point.x, point.y)),
-                 Hold(point, args.results, args.trigger == 'enter')]
+                 MeasurePose((point.x, point.y, heading), hold.arrived), hold]
     return plan
 
 
@@ -146,7 +145,7 @@ def main():
         status = run_motion(args, build_session_plan)
     finally:
         args.results.close(args.points, 'not run')
-    sys.exit(0 if status == 2 else status)  # skipped points in results
+    sys.exit(0 if status == 2 else status)  # skipped and off target points in results
 
 
 if __name__ == '__main__':

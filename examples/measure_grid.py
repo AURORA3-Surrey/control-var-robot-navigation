@@ -2,18 +2,20 @@
 
 from aurora3_client import Robot
 
-ADDRESS = 'http://ROBOT_ADDRESS:8000'
 
-
-def record(point):
+def record(pose):
     # recording goes here
-    print(f'recording at {point["label"]}: x={point["x"]:.3f} y={point["y"]:.3f}')
+    print(f'recording at x={pose["x"]:.3f} y={pose["y"]:.3f}, {pose["error_mm"]} mm off')
 
 
-robot = Robot(ADDRESS)
-points = [(x, y, 0) for x in (-1.0, 1.0) for y in (-2.0, 0.0, 2.0)]  # x, y, yaw_deg
+robot = Robot('http://ROBOT_ADDRESS:8000')
+points = [(x, y, 90) for x in (-1.0, 1.0) for y in (-2.0, 0.0, 1.0)]  # x, y, yaw_deg
 problems = robot.check(points)
 if problems:
     raise SystemExit('not accepted: ' + '; '.join(problems))
-for result in robot.run(points, on_arrival=record):
-    print(result['label'], result['status'], result['start'], result['end'])
+for point in points:
+    pose = robot.goto(*point)
+    if pose['reached']:
+        record(pose)
+    else:
+        print('not reached:', point, pose)

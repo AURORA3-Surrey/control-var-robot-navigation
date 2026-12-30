@@ -1,13 +1,13 @@
 # moves robot to points in vicon coordinates
 # --point x y [yaw_deg] or --points-file, checked against --room
 # --wait-for-points waits silent for {"tol": m, "points": [[x, y], ...]} on stdin
+# --report prints the pose where the robot stopped as a json line at each point
 
 import argparse
-import fcntl
 import json
 import math
 import sys
-from motion_commands import MoveTo, Turn, Wait
+from motion_commands import MeasurePose, MoveTo, Turn, Wait
 from motion_node import add_motion_arguments, friction_table, run_motion
 from session import check_points
 
@@ -42,22 +42,20 @@ def build_goto_plan(args, home):
     plan, heading = [Wait(0.3)], home[2]
     for x, y, yaw in args.points:
         heading = heading if yaw is None else yaw  # no heading given so keep the last one
-        plan += [MoveTo(x, y, args.retries), Turn(heading, (x, y)), Wait(args.wait)]
+        plan += [MoveTo(x, y, args.retries), Turn(heading, (x, y))]
+        plan += [MeasurePose((x, y, heading), report)] if args.report else []
+        plan += [Wait(args.wait)]
     return plan
 
 
-LOCK = '/tmp/vicon_goto.lock'  # one gui move at a time
+def report(result):
+    print(json.dumps(result), flush=True)
 
 
 def read_points_line(args, line):
     # gui target
     if not line.strip():
         raise SystemExit(0)  # gui closed
-    args.lock = open(LOCK, 'w')  # held until exit
-    try:
-        fcntl.flock(args.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise SystemExit('another vicon_goto.py is moving the robot')
     target = json.loads(line)
     args.position_tol = float(target['tol'])
     args.points = [make_point([float(n) for n in point]) for point in target['points']]
@@ -68,6 +66,7 @@ def parse_args():
     p.add_argument('--point', type=float, nargs='+', action='append', default=[])
     p.add_argument('--points-file')
     p.add_argument('--wait-for-points', action='store_true')
+    p.add_argument('--report', action='store_true')
     p.add_argument('--room')
     p.add_argument('--no-room-check', action='store_true')
     p.add_argument('--wait', type=float, default=5.0)  # [s] at each point

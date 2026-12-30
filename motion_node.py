@@ -13,8 +13,8 @@ from sensor_msgs.msg import Joy
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from nav_utils import (COMMAND_GAP, SETTLE, PoseFusion, TimedNode, TwistSender,
                        add_yaw_offset_arguments, clamp, ignore_stop_signals, init_ros, normalize,
-                       require_fresh_yaw_offset, resolve_yaw_offset, send_zero_burst,
-                       stop_on_signals, yaw_from_quaternion)
+                       read_yaw_offset, require_fresh_yaw_offset, resolve_yaw_offset,
+                       send_zero_burst, stop_on_signals, take_lock, yaw_from_quaternion)
 from motion_commands import JERK_FACTOR, PEAK_FACTOR, TrackingCorrection, position_factor
 
 VICON_FRESH = 0.2  # [s] vicon sample older than this does not confirm pose
@@ -265,7 +265,7 @@ def soft_stop(sender, decel, jerk, ang_decel):
     duration = max(PEAK_FACTOR * v / decel, math.sqrt(JERK_FACTOR * v / jerk),
                    PEAK_FACTOR * abs(wz) / ang_decel)
     start = clock()
-    while (t := (now := clock()) - start) < duration and now - last <= COMMAND_GAP:
+    while (t := (now := clock()) - start) < duration and 0.0 <= now - last <= COMMAND_GAP:
         k = 1.0 - position_factor(t / duration)
         last = now
         sender.publish(k * vx, k * vy, k * wz)
@@ -287,6 +287,10 @@ def run_motion(args, build_plan, read_line=None):
         node.initialize()
         if read_line:
             read_line(args, node.wait_for_line())
+            require_fresh_yaw_offset(args, args.vicon_yaw_offset_deg)
+            if read_yaw_offset(args, args.vicon_yaw_offset_deg)[0] != node.yaw_offset_deg:
+                raise SystemExit('yaw calibration changed, start again')
+        node.lock = take_lock()  # one program moves robot
         node.start_control_loop(build_plan(args, node.home))
         while rclpy.ok() and not node.is_finished:
             rclpy.spin_once(node, timeout_sec=0.1)
@@ -307,7 +311,8 @@ def run_motion(args, build_plan, read_line=None):
                 node.get_logger().warning(f'soft stop cut short: {exc!r}')
         ignore_stop_signals()
         node.sender.reset()
-        send_zero_burst(node, 10, 0.02)
+        if node.sender.last_send_time is not None:
+            send_zero_burst(node, 10, 0.02)
         if rclpy.ok():
             node.destroy_node()
             rclpy.shutdown()

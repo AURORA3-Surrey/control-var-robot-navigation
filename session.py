@@ -37,6 +37,8 @@ def parse_session(lines):
             numbers = [math.nan]
         if not all(map(math.isfinite, numbers)):
             problems.append(f'line {line}: x, y, yaw_deg and wait_s must be numbers')
+        elif numbers[3] < 0:
+            problems.append(f'line {line}: wait_s must not be negative')
         elif not label.isprintable():
             problems.append(f'line {line}: the label has control characters')
         elif label in labels:

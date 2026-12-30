@@ -9,7 +9,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from nav_utils import (DEFAULT_YAW_OFFSET_FILE, SETTLE, TimedNode, TwistSender, clamp,
                        ignore_stop_signals, init_ros, normalize, send_zero_burst, stop_on_signals,
-                       yaw_from_quaternion)
+                       take_lock, yaw_from_quaternion)
 
 RATE = 25.0
 VICON_TIMEOUT = 0.5  # s without a valid vicon pose before stopping
@@ -92,6 +92,7 @@ def main():
             raise Abort(f'no vicon pose on {args.vicon_topic}')
         while time.time() - t0 < SETTLE:  # silent while dds connects
             node.tick()
+        node.lock = take_lock()
         x0, y0, yaw0 = node.tick()
         time.sleep(0.5)
         xs, ys, _ = node.tick()
@@ -131,7 +132,8 @@ def main():
     finally:
         ignore_stop_signals()
         node.sender.reset()
-        send_zero_burst(node, 10, 0.01)
+        if node.sender.last_send_time is not None:
+            send_zero_burst(node, 10, 0.01)
         if rclpy.ok():
             node.destroy_node()
             rclpy.shutdown()

@@ -21,6 +21,9 @@ HEADING_GAIN = 1.8         # yaw P-gain for heading hold
 HEADING_FIX_LIMIT = 0.5    # heading_fix clamp
 LAG_FREE = 0.06            # [m] behind the plan up to this the plan runs on time
 LAG_HOLD = 0.12            # [m] behind the plan this far the plan waits (carpet is slower)
+MEASURE = (0.5, 1.5)       # [s] after a stop, the pose is measured between these times
+MEASURE_SAMPLES = 10       # least vicon samples for measure
+MEASURE_SD = 0.0003        # [m] still robot gives 0.0001
 NO_PROGRESS = (2.0, 0.02)  # [s] [m] abort if the robot gains less along the line meanwhile
 
 
@@ -165,6 +168,42 @@ class Wait(Command):
         elapsed = now - self.start_time
         node.send(0.0, 0.0, 0.0)
         return elapsed >= self.duration
+
+
+class MeasurePose(Command):
+    # robot is still, gives done() the median vicon pose and how far it is from the target
+    name = 'measure'
+
+    def __init__(self, target, done):
+        self.target = target  # x, y, yaw
+        self.done = done
+        self.samples = []
+
+    def step(self, node, now):
+        node.send(0.0, 0.0, 0.0)
+        elapsed = now - self.start_time
+        verified = node.verified_pose()
+        if elapsed >= MEASURE[0] and verified not in (None, *self.samples[-1:]):
+            self.samples.append(verified)
+        if elapsed < MEASURE[1]:
+            return False
+        self.done(self.result(node.args))
+        return True
+
+    def result(self, a):
+        if len(self.samples) < MEASURE_SAMPLES:
+            return dict(reached=False)
+        tx, ty, tyaw = self.target
+        x, y = (statistics.median(s[i] for s in self.samples) for i in (0, 1))
+        turn = statistics.median(normalize(s[2] - tyaw) for s in self.samples)
+        sd = math.sqrt(statistics.mean((s[0] - x)**2 + (s[1] - y)**2 for s in self.samples))
+        miss = math.hypot(x - tx, y - ty)
+        return dict(reached=(miss <= a.position_tol and abs(turn) <= a.angle_tol
+                             and sd <= MEASURE_SD),
+                    x=round(x, 5), y=round(y, 5),
+                    yaw_deg=round(math.degrees(normalize(tyaw + turn)), 3),
+                    error_mm=round(1000 * miss, 2), yaw_error_deg=round(math.degrees(turn), 3),
+                    sd_mm=round(1000 * sd, 3))
 
 
 class Turn(Command):

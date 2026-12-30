@@ -1,33 +1,25 @@
+# moves the robot from a script
+# r = Robot('http://ROBOT_ADDRESS:8000').goto(x, y, yaw_deg)
+
 import json
-import time
 import urllib.error
 import urllib.request
 
-NUMBERS = ('target_x', 'target_y', 'target_yaw_deg', 'x', 'y', 'yaw_deg', 'error_mm')
+MOVE_TIMEOUT = 900.0  # [s] longest move with its retries
 
 
 class Refused(Exception):
+    # nothing moved
     def __init__(self, problems):
         super().__init__('; '.join(problems))
         self.problems = problems
 
 
 class Aborted(Exception):
-    def __init__(self, messages, results):
-        super().__init__('; '.join(messages))
-        self.results = results
-
-
-def as_row(number, point):
-    # (x, y), (x, y, yaw_deg), (x, y, yaw_deg, wait_s) or dict
-    if isinstance(point, dict):
-        return point
-    return dict(zip(('x', 'y', 'yaw_deg', 'wait_s'), point), label=str(number))
-
-
-def clean(row):
-    return {k: (None if v in ('', None) else float(v)) if k in NUMBERS else v
-            for k, v in row.items()}
+    # stopped on the way
+    def __init__(self, reply):
+        super().__init__('; '.join(reply['messages']) or 'stopped')
+        self.reply = reply
 
 
 class Robot:
@@ -36,14 +28,16 @@ class Robot:
         self.url = url.rstrip('/')
         self.timeout = timeout
 
-    def call(self, path, body=None):
+    def call(self, path, body=None, timeout=None):
         request = urllib.request.Request(
             self.url + path, data=None if body is None else json.dumps(body).encode(),
             headers={'Content-Type': 'application/json'})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
+            if error.code == 500:
+                raise  # may have moved
             raise Refused(json.load(error).get('problems', [str(error)])) from None
 
     def room(self):
@@ -52,42 +46,26 @@ class Robot:
     def status(self):
         return self.call('/status')
 
+    def stop(self):
+        self.call('/stop', {})
+
     def check(self, points):
-        # empty if accepted
-        return self.call('/check', {'points': [as_row(n, p) for n, p in enumerate(points, 1)]})[
-            'problems']
+        # (x, y, yaw_deg) of each point, returns problems, empty if all ok
+        return self.call('/check', {'points': [dict(zip(('x', 'y', 'yaw_deg'), p))
+                                               for p in points]})['problems']
 
-    def stop(self, session=None):
-        # with an id only that session
-        self.call('/stop', {'id': session})
-
-    def run(self, points, on_arrival=None, poll=0.3):
-        # returns one result per point, on_arrival(point) gets label, x, y, yaw_deg
-        session = self.call('/session', {
-            'points': [as_row(n, p) for n, p in enumerate(points, 1)],
-            'trigger': 'wait' if on_arrival is None else 'client'})['id']
-        seen = None
+    def goto(self, x, y, yaw_deg):
+        # returns when the robot has stopped:
+        # reached, x, y, yaw_deg, error_mm, yaw_error_deg, sd_mm
+        # reached is false if it stopped more than 5 mm or 0.5 deg off
+        target = dict(x=float(x), y=float(y), yaw_deg=float(yaw_deg))
         try:
-            while True:
-                status = self.status()
-                if status.get('id') != session:
-                    raise Refused(['session replaced'])
-                if status['state'] == 'finished':
-                    break
-                if status['state'] == 'waiting' and status['at']['label'] != seen:
-                    seen = status['at']['label']
-                    on_arrival(clean(status['at']))
-                    self.call('/next', {'id': session, 'label': seen})
-                else:
-                    time.sleep(poll)
-        except BaseException:
-            self.stop(session)  # script failed
+            reply = self.call('/goto', target, MOVE_TIMEOUT)
+        except Refused:
             raise
-        results = [clean(row) for row in status['results']]
-        if status['exit']:
-            raise Aborted(status['messages'] or [f'session stopped, exit {status["exit"]}'],
-                          results)
-        return results
-
-    def goto(self, x, y, yaw_deg=None, wait_s=0.0):
-        return self.run([(x, y, yaw_deg, wait_s)])[0]
+        except BaseException:  # ctrl-c or no connection
+            self.stop()
+            raise
+        if reply['aborted']:
+            raise Aborted(reply)
+        return reply

@@ -73,6 +73,23 @@ def read_yaw_offset(args, cli_offset_deg):
     return offset, f'calibration file: {path} (dated {created})', stale
 
 
+LOCK = '/tmp/vicon_goto.lock'  # held by program that moves robot
+
+
+def take_lock():
+    # keep the returned file open while moving
+    import fcntl
+    try:
+        lock = open(LOCK, 'w')
+    except PermissionError:
+        lock = open(LOCK)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit('another program is moving the robot')
+    return lock
+
+
 def require_fresh_yaw_offset(args, cli_offset_deg):
     refusal = read_yaw_offset(args, cli_offset_deg)[2]
     if refusal and not args.allow_stale_yaw_offset:
@@ -194,10 +211,11 @@ class TwistSender:
     def send(self, vx=0.0, vy=0.0, wz=0.0):
         now = self.node.get_time_sec()
         moving = (self.last_vx, self.last_vy, self.last_wz) != (0, 0, 0)
-        if moving and now - self.last_send_time > COMMAND_GAP:
+        gap = now - self.last_send_time if self.last_send_time else self.period
+        if moving and not 0.0 <= gap <= COMMAND_GAP:
             self.reset()
             return False
-        dt = min(now - self.last_send_time, self.period) if self.last_send_time else self.period
+        dt = clamp(gap, 0.0, self.period)
         self.last_send_time = now
         max_dv = self.max_accel * dt
         max_dw = self.max_ang_accel * dt

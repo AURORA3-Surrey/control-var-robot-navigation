@@ -14,9 +14,9 @@ args = p.parse_args()
 
 with open(args.results) as f:
     rows = [r for r in csv.DictReader(f)
-            if r['status'] == 'reached' and r['label'].startswith(args.prefix)]
+            if r['x'] and r['label'].startswith(args.prefix)]
 if not rows:
-    sys.exit('no reached points with that label prefix')
+    sys.exit('no measured points with that label prefix')
 dx = [(float(r['x']) - float(r['target_x'])) * 1000 for r in rows]
 dy = [(float(r['y']) - float(r['target_y'])) * 1000 for r in rows]
 miss = [math.hypot(a, b) for a, b in zip(dx, dy)]
