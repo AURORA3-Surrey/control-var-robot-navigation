@@ -39,10 +39,12 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   `python3 gatekeeper.py --room room.json --allow 10.0.0.5` (addresses that can move it).<br>
   `POST /goto` `{"x": 1, "y": 0.5, "yaw_deg": 90}` answers when the robot has stopped, with its pose.<br>
   Check `reached` in the answer before measuring, it is false if the robot stopped off the point.<br>
+  `version` in the answer is the commit of the robot's code (`-dirty` if edited since, `unknown` without git).<br>
+  Restart the gatekeeper after a `git pull` or a change of `room.json`.<br>
   `POST /check` checks one point or `{"points": [...]}` without moving, `POST /stop` stops (anyone may).<br>
   After a stop while the robot is not moving, the next `/goto` is refused once, so a running script ends.<br>
-  Press stop before taking the robot by hand between two moves. Allow one computer at a time, close the GUI.<br>
-  `GET /status` and `GET /room`. Moves and logs are kept in `aurora3_sessions`, Ctrl-C stops the robot
+  Press stop before taking the robot by hand between two moves. Allow one computer and one script at a time, close the GUI.<br>
+  `GET /status` (`stopped`: when stop was pressed with the robot not moving, the next `/goto` is refused) and `GET /room`. Moves and logs are kept in `aurora3_sessions`, Ctrl-C stops the robot
   (`kill -9` does not).
 - `aurora3_client.py` Python client for the gatekeeper: `Robot(url).goto(x, y, yaw_deg)`.<br>
   `examples/measure_grid.py` is a loop over it, `examples/session_template.csv` is for `run_session.py`.
@@ -56,8 +58,11 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   `room.json` and yaw calibration. Keeps one started and waiting, so the robot moves as soon as you click.<br>
   Takes the robot's `vicon_yaw_offset.json` at start for the drawn heading.
 - `environment.yml` conda environment to run the GUI and ROS scripts off the robot.
-- `emergencystop.py` stops a robot moved through `gatekeeper.py` (soft stop), then sends zero velocity.<br>
-  A measurement script ends with the stop. If the robot is not moving, it ends at its next move: Ctrl-C it to stop sweeps and panels.<br>
+- `emergencystop.py` stops a move started through `gatekeeper.py` (soft stop), then sends zero velocity<br>
+  and switches motor power off (`--keep-motors-on` leaves it on). Without ROS it only does the soft stop.<br>
+  If the robot was moving, the script that moved it ends.<br>
+  If not, the script carries on (sweeps, panels) until its next `goto`, which is refused and ends it.<br>
+  It can end sooner by checking `robot.stopped()`. Ctrl-C in the script ends it at once.<br>
   Needs the network (`--gatekeeper http://ADDRESS:8000` if the name is not found).
 - `vicon/connection_check.py` checks the Vicon connection.
 - `config` ssh config entry for the robot (`ssh dingo`).

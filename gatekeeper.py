@@ -21,6 +21,16 @@ COLUMNS = ['label', 'x', 'y', 'yaw_deg', 'wait_s']
 TOLERANCE = 0.005  # [m]
 
 
+def code_version():
+    # commit of this code
+    try:
+        return subprocess.run(['git', '-C', HERE, 'describe', '--always', '--dirty'],
+                              timeout=0.5, capture_output=True, text=True, errors='replace',
+                              check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+
+
 class Refused(Exception):
     def __init__(self, code, *problems):
         super().__init__(*problems)
@@ -48,6 +58,7 @@ class Gate:
 
     def spawn(self):
         self.started = time.time()
+        self.version = code_version()
         self.log = os.path.join(self.folder, time.strftime('%Y%m%d.log'))
         with open(self.log, 'a') as log:
             self.log_start = log.tell()
@@ -63,7 +74,7 @@ class Gate:
     def status(self):
         with self.lock:
             return copy.deepcopy(dict(state='moving' if self.moving else 'idle',
-                                      target=self.target, last=self.last))
+                                      target=self.target, last=self.last, stopped=self.stopped_at))
 
     def check(self, rows):
         if not (isinstance(rows, list) and all(isinstance(row, dict) for row in rows)):
@@ -99,8 +110,9 @@ class Gate:
                 self.spawn()
             self.moving, self.stop_sent, self.target = True, False, target
             proc, log, log_start = self.proc, self.log, self.log_start
+            version = self.version
         try:
-            reply = self.last = self.follow(proc, log, log_start, target)
+            reply = self.last = dict(self.follow(proc, log, log_start, target), version=version)
             with open(os.path.join(self.folder, time.strftime('%Y%m%d.jsonl')), 'a') as f:
                 f.write(json.dumps(dict(reply, source=source)) + '\n')
         finally:

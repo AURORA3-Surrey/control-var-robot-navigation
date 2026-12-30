@@ -49,6 +49,10 @@ class Robot:
     def stop(self):
         self.call('/stop', {})
 
+    def stopped(self):
+        # true if stop was pressed while the robot was not moving
+        return bool(self.status()['stopped'])
+
     def check(self, points):
         # (x, y, yaw_deg) of each point, returns problems, empty if all ok
         return self.call('/check', {'points': [dict(zip(('x', 'y', 'yaw_deg'), p))
@@ -56,7 +60,7 @@ class Robot:
 
     def goto(self, x, y, yaw_deg):
         # returns when the robot has stopped:
-        # reached, x, y, yaw_deg, error_mm, yaw_error_deg, sd_mm
+        # reached, x, y, yaw_deg, error_mm, yaw_error_deg, sd_mm, version
         # reached is false if it stopped more than 5 mm or 0.5 deg off
         target = dict(x=float(x), y=float(y), yaw_deg=float(yaw_deg))
         try:
