@@ -35,19 +35,9 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
 - `run_session.py` runs a session file and writes a results csv with the Vicon pose where the robot stopped.<br>
   A point is `reached` if position and heading are within tolerance and the robot was still, else `off_target`.<br>
   `--trigger enter` waits for Enter at each point.
-- `gatekeeper.py` lets people on the local network move the robot from point to point over HTTP.<br>
-  `python3 gatekeeper.py --room room.json --allow 10.0.0.5` (addresses that can move it).<br>
-  `POST /goto` `{"x": 1, "y": 0.5, "yaw_deg": 90}` answers when the robot has stopped, with its pose.<br>
-  Check `reached` in the answer before measuring, it is false if the robot stopped off the point.<br>
-  `version` in the answer is the commit of the robot's code (`-dirty` if edited since, `unknown` without git).<br>
-  Restart the gatekeeper after a `git pull` or a change of `room.json`.<br>
-  `POST /check` checks one point or `{"points": [...]}` without moving, `POST /stop` stops (anyone may).<br>
-  After a stop while the robot is not moving, the next `/goto` is refused once, so a running script ends.<br>
-  Press stop before taking the robot by hand between two moves. Allow one computer and one script at a time, close the GUI.<br>
-  `GET /status` (`stopped`: when stop was pressed with the robot not moving, the next `/goto` is refused) and `GET /room`. Moves and logs are kept in `aurora3_sessions`, Ctrl-C stops the robot
-  (`kill -9` does not).
-- `aurora3_client.py` Python client for the gatekeeper: `Robot(url).goto(x, y, yaw_deg)`.<br>
-  `examples/measure_grid.py` is a loop over it, `examples/session_template.csv` is for `run_session.py`.
+- `gatekeeper.py` runs on the robot and lets scripts on the local network move it over HTTP.<br>
+  `aurora3_client.py` is its Python client, `examples/measure_grid.py` an example. See the next section.
+- `examples/session_template.csv` is a session file for `run_session.py`.
 - `room_gui.py` top-down room view, click to send the robot to a specific point.<br>
   Heading (ticked) sets the angle the robot faces, typed or using the buttons (0 east, 90 north).<br>
   Turn rotates the robot on the spot to that angle and shows how many degrees off it ended.<br>
@@ -66,6 +56,53 @@ Scripts for robot motion control, ROS 2 communication, and navigation.
   Needs the network (`--gatekeeper http://ADDRESS:8000` if the name is not found).
 - `vicon/connection_check.py` checks the Vicon connection.
 - `config` ssh config entry for the robot (`ssh dingo`).
+
+## Move the robot from your own script
+
+### Researchers
+
+Copy `aurora3_client.py` next to your script. Give staff your computer's IP address,
+they start the robot side and give you `ROBOT_ADDRESS`.
+
+```python
+from aurora3_client import Robot
+
+robot = Robot('http://ROBOT_ADDRESS:8000')
+pose = robot.goto(1.0, 0.5, 90)  # x, y in metres, yaw in degrees
+if pose['reached']:              # within 5 mm and 0.5 deg, not moving
+    record(pose)                 # your code
+```
+
+- (0, 0) is the centre of the room, `x` points east, `y` north. Yaw is counter-clockwise from `x` (0 east, 90 north).
+- `goto` returns when the robot has stopped. `pose` has the measured `x`, `y`, `yaw_deg` and how far off they are
+  (`error_mm`, `yaw_error_deg`). These can be missing if `reached` is false.
+- `robot.check([(x, y, yaw_deg), ...])` returns a list of problems without moving the robot, empty if the points and
+  the straight lines between them fit the room. The way to the first point is checked when the robot goes.
+- `robot.stopped()` is true if someone pressed stop while the robot was not moving. If you make several recordings
+  at one point, check it before each one.
+- After such a stop the next `goto` is refused once, even in a new run. Run the script again to go on.
+- `goto` raises `Refused` if the move was not accepted and `Aborted` if it failed or was stopped, the message says why.
+- Ctrl-C ends the script and stops the robot. Killing the script does not stop the robot.
+
+`examples/measure_grid.py` checks a grid, then moves and records point by point.
+
+From other languages, `POST /goto` with `{"x": 1, "y": 0.5, "yaw_deg": 90}`. It answers when the robot has stopped, so use
+a long timeout. Check `reached`, `aborted` is true if the move failed or was stopped.<br>
+A refused move answers with an error code and `problems`. If your script ends during a move, send `POST /stop`.<br>
+`POST /check` takes one point or `{"points": [...]}`. `GET /status` and `GET /room` only read.
+
+### Staff
+
+On the robot (needs a yaw calibration from the same day):<br>
+`python3 gatekeeper.py --room room.json --allow 10.0.0.5` (address of the researcher's computer).
+
+- Only allowed computers can move the robot, anyone on the network can stop it (`emergencystop.py`).
+- Allow one computer and one script at a time, and close the GUI.
+- Press stop before you take the robot by hand between two moves, so the next `goto` is refused.
+- Restart it after a `git pull` or a change of `room.json`.
+- Moves and logs are in `~/aurora3_sessions`. `version` in each move is the commit of the robot's code
+  (`-dirty` if edited since, `unknown` without git).
+- Ctrl-C stops the robot and the gatekeeper, `kill -9` does not stop the robot.
 
 ## Run preparations and conventions
 

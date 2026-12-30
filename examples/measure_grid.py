@@ -15,6 +15,8 @@ if problems:
     raise SystemExit('not accepted: ' + '; '.join(problems))
 for point in points:
     pose = robot.goto(*point)
+    if robot.stopped():  # before every recording
+        raise SystemExit('stop was pressed')
     if pose['reached']:
         record(pose)
     else:
